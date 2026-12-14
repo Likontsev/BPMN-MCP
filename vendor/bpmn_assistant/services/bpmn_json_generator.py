@@ -117,8 +117,10 @@ class BpmnJsonGenerator:
                     pool['process'] = generator.process
                 # Do not silently drop unsupported nodes or disconnected process content.
                 emitted = {node['id'] for node in BpmnProcessTransformer().transform(pool['process'])['elements']}
-                if emitted != set(generator.elements):
-                    raise ValueError('The pool contains disconnected or unsupported process structure.')
+                # the generator may add elements (merging gateways); it must not lose any
+                missing = sorted(set(generator.elements) - emitted)
+                if missing:
+                    raise ValueError('The pool contains disconnected or unsupported process structure: ' + ', '.join(missing))
                 pool['process'].extend(read_artifacts(process_element))
                 allowed = {element.value for element in BPMNElementType} | ARTIFACT_TYPES | {'sequenceFlow', 'laneSet', 'documentation'}
                 if any(child.tag.split('}')[-1] not in allowed for child in process_element):
@@ -279,7 +281,7 @@ class BpmnJsonGenerator:
         for flow in outgoing_flows:
             branch_path = self._build_structure_recursive(
                 flow["target"],
-                stop_at=common_branch_endpoint,
+                stop_at=common_branch_endpoint or stop_at,
                 visited=visited,
             )
             branch = self._build_eg_branch(branch_path, common_branch_endpoint, flow)
@@ -328,7 +330,7 @@ class BpmnJsonGenerator:
         for flow in outgoing_flows:
             branch_path = self._build_structure_recursive(
                 flow["target"],
-                stop_at=common_branch_endpoint,
+                stop_at=common_branch_endpoint or stop_at,
                 visited=visited,
             )
             branch = self._build_ig_branch(
@@ -607,8 +609,8 @@ class BpmnJsonGenerator:
                 return element_id
 
         # Some branches may finish on their own (end event) and never reach the join.
-        # Take the element shared by most branches, provided the other branches share
-        # nothing with them: those are the independent dead ends.
+        # Take the element shared by most branches, provided every path that misses it
+        # finishes in an end event: those are the dead ends.
         # A branch is identified by its first element; one branch may give several paths.
         branches_with: dict[str, set[str]] = {}
         for path in paths:
@@ -620,8 +622,9 @@ class BpmnJsonGenerator:
                 break
             inside = [path for path in paths if candidate in path]
             outside = [path for path in paths if candidate not in path]
-            reached = {element_id for path in inside for element_id in path}
-            if any(element_id in reached for path in outside for element_id in path):
+            # every path that misses the join must finish in an end event (not loop back)
+            if any(not path or self.elements.get(path[-1], {}).get("type") != BPMNElementType.END_EVENT.value
+                   for path in outside):
                 continue
             for element_id in inside[0]:
                 if all(element_id in path for path in inside[1:]):
@@ -749,3 +752,29 @@ class BpmnJsonGenerator:
                 raise ValueError('Sequence flow refers to a missing element or crosses a subprocess scope.')
             if source and is_link(source, 'intermediateThrowEvent') or target and is_link(target, 'intermediateCatchEvent'):
                 raise ValueError('Link throw events cannot have outgoing sequence flows; link catches cannot have incoming sequence flows.')
+        self._collapse_plain_merges()
+
+    def _collapse_plain_merges(self):
+        """
+        An exclusive gateway that only merges (several in, one out) and closes no split - for
+        example the gateway in front of a task that a loop returns to - has no place in the JSON
+        format. Its incoming flows are pointed at its target; rendering puts the gateway back.
+        """
+        while True:
+            splits = [eid for eid, el in self.elements.items()
+                      if el["type"].endswith("Gateway") and len(self._get_outgoing_flows(eid)) >= 2]
+            joins = {self._find_common_branch_endpoint(eid) for eid in splits}
+            for eid, el in list(self.elements.items()):
+                if el["type"] != BPMNElementType.EXCLUSIVE_GATEWAY.value or eid in joins:
+                    continue
+                incoming = [f for f in self.flows.values() if f["target"] == eid]
+                outgoing = self._get_outgoing_flows(eid)
+                if len(incoming) >= 2 and len(outgoing) == 1:
+                    for flow in incoming:
+                        flow["target"] = outgoing[0]["target"]
+                    del self.flows[outgoing[0]["id"]]
+                    del self.elements[eid]
+                    self.node_lanes.pop(eid, None)
+                    break
+            else:
+                return

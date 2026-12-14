@@ -312,6 +312,33 @@ async def main() -> None:
                 check(gw.get("join_id") == "Gateway_X" and any(b.get("label") == "иначе" for b in gw["branches"]),
                       "import foreign: join id and default label survive")
 
+        # Round trip of our own output: merging gateways in front of loop targets, and a join that
+        # a nested split reaches with only one of its sub-branches.
+        def ids_of(path):
+            return {e.get("id") for e in ET.parse(path).getroot().iter()
+                    if local(e).endswith(("Task", "Event", "Gateway")) and e.get("id")}
+        round_trips = {
+            "rt-loop": [S(), T("ab"), G("v", [{"condition": "bot", "path": [E("eb")]},
+                                              {"condition": "unsure", "path": [T("stub")], "next": "ab"},
+                                              {"condition": "human", "path": []}], join=False), T("take"), E("e")],
+            "rt-nested": [S(), G("g", [{"condition": "y", "path": [T("a")]},
+                                       {"condition": "n", "path": [G("h", [{"condition": "p", "path": [T("b")]},
+                                                                           {"condition": "q", "path": [E("e1")]}], join=False)]}]),
+                          T("after"), E("e")],
+        }
+        for name, proc in round_trips.items():
+            root = await xml_of(name, proc)
+            if root is None:
+                continue
+            first = out_dir / "rules" / f"{name}.bpmn"
+            res = await client.call_tool("bpmn_import", {"path": str(first)})
+            check(not res.is_error, f"round trip {name}: own .bpmn imports" + (": " + text_of(res)[:300] if res.is_error else ""))
+            if res.is_error:
+                continue
+            res2 = await render(name + "-2", payload(res)["process"])
+            check(not res2.is_error and ids_of(first) == ids_of(payload(res2)["bpmn"]),
+                  f"round trip {name}: same elements after import and render")
+
         # 3c. Layout: a loop back next to a split is routed around, not across the branches.
         loop = [S(), {"type": "businessRuleTask", "id": "ab", "label": "Антибот"},
                 G("v", [{"condition": "бот", "path": [T("decoy"), E("e_bot")]},
