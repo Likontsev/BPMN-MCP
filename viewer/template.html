@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+/*__CSS__*/
+html, body { height: 100%; margin: 0; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; color: #1f2937; }
+body { display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #e5e7eb; background: #fff; }
+header h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header button { font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+header button:hover { background: #f3f4f6; }
+#status { font-size: 12px; color: #6b7280; }
+#canvas { flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>__TITLE__</h1>
+  <span id="status"></span>
+  <button id="fit" type="button">Вписать</button>
+  <button id="save-bpmn" type="button">Скачать .bpmn</button>
+  <button id="save-svg" type="button">Скачать .svg</button>
+</header>
+<div id="canvas"></div>
+<script>
+/*__JS__*/
+</script>
+<script>
+(function () {
+  var diagramXml = __DIAGRAM_XML__;
+  var fileBase = __FILE_BASE__;
+  var modeler = new BpmnJS({ container: '#canvas', keyboard: { bindTo: document } });
+  var status = document.getElementById('status');
+  var dirty = false;
+
+  function fit() { modeler.get('canvas').zoom('fit-viewport', 'auto'); }
+
+  function download(name, text, type) {
+    var url = URL.createObjectURL(new Blob([text], { type: type }));
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // Line jumps: where two arrows cross, the horizontal one hops over the vertical one with an arc,
+  // so a crossing never reads as a junction.
+  var JUMP = 6;
+  function drawJumps() {
+    var registry = modeler.get('elementRegistry');
+    var conns = registry.filter(function (e) { return e.waypoints && e.waypoints.length > 1; });
+    var segs = conns.map(function (c) {
+      var out = [];
+      for (var i = 1; i < c.waypoints.length; i++) out.push([c.waypoints[i - 1], c.waypoints[i]]);
+      return out;
+    });
+    conns.forEach(function (c, ci) {
+      var path = registry.getGraphics(c).querySelector('.djs-visual > path');
+      if (!path) return;
+      var d = 'M ' + c.waypoints[0].x + ' ' + c.waypoints[0].y;
+      segs[ci].forEach(function (s) {
+        var a = s[0], b = s[1];
+        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 4 * JUMP) {
+          var dir = b.x > a.x ? 1 : -1, xs = [];
+          segs.forEach(function (other, oi) {
+            if (oi === ci) return;
+            other.forEach(function (o) {
+              var p = o[0], q = o[1];
+              if (Math.abs(p.x - q.x) > 0.5) return;
+              var x = p.x, lo = Math.min(p.y, q.y), hi = Math.max(p.y, q.y);
+              if (lo < a.y - 1 && hi > a.y + 1 && (x - a.x) * dir > 2 * JUMP && (b.x - x) * dir > 2 * JUMP) xs.push(x);
+            });
+          });
+          xs.sort(function (m, n) { return (m - n) * dir; }).forEach(function (x) {
+            d += ' L ' + (x - dir * JUMP) + ' ' + a.y +
+                 ' A ' + JUMP + ' ' + JUMP + ' 0 0 ' + (dir > 0 ? 1 : 0) + ' ' + (x + dir * JUMP) + ' ' + a.y;
+          });
+        }
+        d += ' L ' + b.x + ' ' + b.y;
+      });
+      path.setAttribute('d', d);
+    });
+  }
+  modeler.on('elements.changed', function () { setTimeout(drawJumps, 0); });
+
+  modeler.importXML(diagramXml).then(function (result) {
+    drawJumps();
+    fit();
+    window.__bpmnImport = { ok: true, warnings: (result.warnings || []).length };
+    if (result.warnings && result.warnings.length) {
+      status.textContent = 'Предупреждений при загрузке: ' + result.warnings.length;
+      console.warn(result.warnings);
+    }
+  }).catch(function (err) {
+    window.__bpmnImport = { ok: false, error: err.message };
+    status.textContent = 'Ошибка загрузки схемы: ' + err.message;
+    console.error(err);
+  });
+
+  modeler.on('commandStack.changed', function () {
+    dirty = true;
+    status.textContent = 'Есть ручные правки: скачайте .bpmn, чтобы их сохранить';
+  });
+
+  document.getElementById('fit').onclick = fit;
+  document.getElementById('save-bpmn').onclick = function () {
+    modeler.saveXML({ format: true }).then(function (r) {
+      download(fileBase + '.bpmn', r.xml, 'application/xml');
+      dirty = false;
+    });
+  };
+  document.getElementById('save-svg').onclick = function () {
+    modeler.saveSVG().then(function (r) { download(fileBase + '.svg', r.svg, 'image/svg+xml'); });
+  };
+  window.addEventListener('beforeunload', function (e) {
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+})();
+</script>
+</body>
+</html>

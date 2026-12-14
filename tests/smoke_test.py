@@ -1,0 +1,346 @@
+"""End-to-end check over real MCP stdio: initialize -> list tools -> call tools.
+
+Run: .venv\\Scripts\\python.exe tests\\smoke_test.py
+Exit code 0 when every check passes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import json
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures"
+
+PURCHASE_RU = {
+    "process": [
+        {
+            "type": "pool", "id": "company", "process_id": "company_process", "label": "Компания",
+            "lanes": [
+                {"id": "employee", "label": "Сотрудник"},
+                {"id": "manager", "label": "Руководитель"},
+                {"id": "purchasing", "label": "Закупки"},
+            ],
+            "process": [
+                {"type": "startEvent", "id": "start", "label": "Нужна закупка", "lane_id": "employee"},
+                {"type": "userTask", "id": "submit", "label": "Подать заявку", "lane_id": "employee"},
+                {"type": "userTask", "id": "review", "label": "Рассмотреть заявку", "lane_id": "manager"},
+                {
+                    "type": "exclusiveGateway", "id": "approved", "label": "Одобрено?", "lane_id": "manager",
+                    "has_join": False,
+                    "branches": [
+                        {"condition": "Да", "path": [
+                            {"type": "userTask", "id": "order", "label": "Оформить заказ", "lane_id": "purchasing"},
+                            {"type": "endEvent", "id": "end_ok", "label": "Заказ оформлен", "lane_id": "purchasing"},
+                        ]},
+                        {"condition": "Нет", "path": [
+                            {"type": "sendTask", "id": "notify", "label": "Уведомить сотрудника", "lane_id": "manager"},
+                            {"type": "endEvent", "id": "end_rejected", "label": "Отказ", "lane_id": "manager"},
+                        ]},
+                    ],
+                },
+                {"type": "textAnnotation", "id": "note", "text": "Свыше 5000 € нужна виза финансов"},
+                {"type": "association", "id": "note_link", "source_ref": "review", "target_ref": "note"},
+            ],
+        }
+    ]
+}
+
+TWO_POOLS = {
+    "process": [
+        {
+            "type": "pool", "id": "customer", "process_id": "customer_process", "label": "Клиент",
+            "message_flows": [{"id": "mf_request", "source_ref": "send_request", "target_ref": "receive_request", "label": "Обращение"}],
+            "process": [
+                {"type": "startEvent", "id": "c_start"},
+                {"type": "sendTask", "id": "send_request", "label": "Отправить обращение"},
+                {"type": "endEvent", "id": "c_end"},
+            ],
+        },
+        {
+            "type": "pool", "id": "support", "process_id": "support_process", "label": "Поддержка",
+            "process": [
+                {"type": "startEvent", "id": "s_start"},
+                {"type": "receiveTask", "id": "receive_request", "label": "Получить обращение"},
+                {"type": "userTask", "id": "solve", "label": "Решить проблему"},
+                {"type": "endEvent", "id": "s_end"},
+            ],
+        },
+    ]
+}
+
+ADVANCED = {
+    "process": [
+        {"type": "startEvent", "id": "start", "label": "Каждый понедельник", "eventDefinition": "timerEventDefinition",
+         "timer": {"type": "cycle", "value": "R/2026-12-07T09:00:00Z/P1W"}},
+        {"type": "userTask", "id": "collect", "label": "Собрать заявки", "loop": {"type": "parallel"},
+         "boundary_events": [{
+             "type": "boundaryEvent", "id": "remind_timer", "label": "48 часов",
+             "eventDefinition": "timerEventDefinition", "cancel_activity": False,
+             "timer": {"type": "duration", "value": "PT48H"},
+             "path": [{"type": "sendTask", "id": "remind", "label": "Напомнить"},
+                      {"type": "endEvent", "id": "remind_end"}],
+         }]},
+        {"type": "subProcess", "id": "check", "label": "Проверка", "expanded": True, "process": [
+            {"type": "startEvent", "id": "check_start"},
+            {"type": "serviceTask", "id": "verify", "label": "Проверить бюджет"},
+            {"type": "endEvent", "id": "check_end"},
+        ]},
+        {"type": "subProcess", "id": "approve", "label": "Согласование", "expanded": False, "process": [
+            {"type": "startEvent", "id": "approve_start"},
+            {"type": "userTask", "id": "sign", "label": "Подписать"},
+            {"type": "endEvent", "id": "approve_end"},
+        ]},
+        {"type": "intermediateCatchEvent", "id": "wait_reply", "label": "Ответ поставщика",
+         "eventDefinition": "messageEventDefinition"},
+        {"type": "intermediateThrowEvent", "id": "go_archive", "label": "В архив",
+         "eventDefinition": "linkEventDefinition", "link_name": "archive"},
+        {"type": "intermediateCatchEvent", "id": "from_link", "label": "В архив",
+         "eventDefinition": "linkEventDefinition", "link_name": "archive"},
+        {"type": "manualTask", "id": "archive", "label": "Сдать в архив"},
+        {"type": "endEvent", "id": "end"},
+    ]
+}
+
+failures: list[str] = []
+
+
+def check(cond: bool, label: str) -> None:
+    print(("PASS " if cond else "FAIL ") + label)
+    if not cond:
+        failures.append(label)
+
+
+def payload(result) -> dict:
+    if result.structured_content is not None:
+        data = result.structured_content
+        return data.get("result", data) if isinstance(data, dict) else data
+    return json.loads(result.content[0].text)
+
+
+def text_of(result) -> str:
+    return "\n".join(getattr(c, "text", "") for c in result.content)
+
+
+async def main() -> None:
+    out_dir = Path(tempfile.mkdtemp(prefix="bpmn-mcp-test-"))
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=[str(ROOT / "server.py")],
+        env={"BPMN_MCP_OUTPUT_DIR": str(out_dir), "BPMN_MCP_NODE": os.environ.get("BPMN_MCP_NODE") or shutil.which("node") or "node"},
+        cwd=tempfile.gettempdir(),  # the client may launch us from anywhere
+    )
+    async with Client(params, read_timeout_seconds=180) as client:
+        tools = {t.name for t in (await client.list_tools()).tools}
+        check(tools == {"bpmn_format_guide", "bpmn_render", "bpmn_import"}, f"tools listed: {sorted(tools)}")
+
+        guide = text_of(await client.call_tool("bpmn_format_guide", {}))
+        guide_ex = text_of(await client.call_tool("bpmn_format_guide", {"include_examples": True}))
+        check("exclusiveGateway" in guide and "Pools and lanes" in guide, f"guide has format ({len(guide)} chars)")
+        check(len(guide_ex) > len(guide) + 5000, f"guide with examples is longer ({len(guide_ex)} chars)")
+
+        # 1. Russian process with lanes, gateway and annotation.
+        res = await client.call_tool("bpmn_render", {"process": PURCHASE_RU, "output_path": "закупка", "title": "Заявка на закупку"})
+        check(not res.is_error, "render purchase (ru, lanes, annotation): " + (text_of(res)[:300] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(not data["warnings"], "purchase: no layout warnings / missing DI")
+            xml = Path(data["bpmn"]).read_text(encoding="utf-8")
+            names = {el.get("name") for el in ET.fromstring(xml).iter() if el.get("name")}
+            check({"Подать заявку", "Одобрено?", "Сотрудник", "Компания"} <= names, "purchase: Cyrillic labels intact in .bpmn")
+            note = [el.text for el in ET.fromstring(xml).iter() if el.tag.endswith("}text")]
+            check("Свыше 5000 € нужна виза финансов" in note, "purchase: annotation text intact")
+            html = Path(data["html"]).read_text(encoding="utf-8")
+            check("BpmnJS" in html and "Подать заявку" in html and "<\\/" in html, "purchase: html is self-contained with escaped XML")
+            check(Path(data["bpmn"]).name == "закупка.bpmn", "purchase: relative path went to output dir")
+
+            # Round trip through sidecar json and through .bpmn
+            imp_json = payload(await client.call_tool("bpmn_import", {"path": data["json"]}))
+            check(imp_json["process"] == PURCHASE_RU["process"], "import sidecar json is exact")
+            imp_xml = await client.call_tool("bpmn_import", {"path": data["bpmn"]})
+            check(not imp_xml.is_error, "import .bpmn converts: " + (text_of(imp_xml)[:300] if imp_xml.is_error else "ok"))
+            if not imp_xml.is_error:
+                again = await client.call_tool("bpmn_render", {"process": payload(imp_xml)["process"], "output_path": "закупка-2"})
+                check(not again.is_error and payload(again)["elements"] == data["elements"], "re-render of imported .bpmn keeps element counts")
+
+        # 2. Two pools with a message flow.
+        res = await client.call_tool("bpmn_render", {"process": TWO_POOLS, "output_path": str(out_dir / "pools" / "support.bpmn")})
+        check(not res.is_error, "render two pools + message flow: " + (text_of(res)[:300] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(data["elements"].get("messageFlow") == 1 and data["elements"].get("participant") == 2, "pools: 2 participants, 1 message flow")
+            check(not data["warnings"], "pools: no missing DI")
+
+        # 2b. Subprocesses, boundary timer, timer start, loop marker, message and link events;
+        #     process sent as a JSON string; file name with a dot.
+        res = await client.call_tool("bpmn_render", {"process": json.dumps(ADVANCED, ensure_ascii=False), "output_path": "advanced.v2"})
+        check(not res.is_error, "render advanced (string input): " + (text_of(res)[:400] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(Path(data["bpmn"]).name == "advanced.v2.bpmn", "dotted name kept: advanced.v2.bpmn")
+            check(not data["warnings"], "advanced: no layout warnings / missing DI")
+            root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
+            diagrams = [el for el in root.iter() if el.tag.endswith("}BPMNDiagram")]
+            planes = [el.get("bpmnElement") for el in root.iter() if el.tag.endswith("}BPMNPlane")]
+            print(f"    diagrams={len(diagrams)} planes={planes}")
+            check(len(planes) == len(set(planes)), "advanced: no duplicate BPMNPlane for the same element")
+            shapes = {el.get("bpmnElement"): el for el in root.iter() if el.tag.endswith("}BPMNShape")}
+            # BPMN DI: a missing isExpanded means false; a collapsed subprocess gets its own drill-down plane.
+            check(shapes["approve"].get("isExpanded", "false") == "false" and "approve" in planes
+                  and shapes["check"].get("isExpanded") == "true", "advanced: collapsed/expanded subprocesses kept")
+            check(any(el.tag.endswith("}timeCycle") for el in root.iter()) and any(el.tag.endswith("}multiInstanceLoopCharacteristics") for el in root.iter()),
+                  "advanced: timer cycle and multi-instance marker written")
+            imp = payload(await client.call_tool("bpmn_import", {"path": data["bpmn"]}))
+            again = await client.call_tool("bpmn_render", {"process": imp["process"], "output_path": "advanced-roundtrip"})
+            check(not again.is_error and payload(again)["elements"] == data["elements"], "advanced: .bpmn round trip keeps element counts")
+
+        # 3. Invalid input returns a readable error.
+        bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
+        check(bad.is_error and "Invalid process JSON" in text_of(bad), "invalid process -> tool error: " + text_of(bad)[:200])
+        missing = await client.call_tool("bpmn_import", {"path": str(out_dir / "nope.bpmn")})
+        check(missing.is_error and "File not found" in text_of(missing), "import missing file -> tool error")
+
+        # 3a. An empty branch of a gateway with has_join must enter the join, not bypass it.
+        empty_join = {"process": [
+            {"type": "startEvent", "id": "s"},
+            {"type": "exclusiveGateway", "id": "g", "label": "Звонок?", "has_join": True, "branches": [
+                {"condition": "да", "path": [{"type": "serviceTask", "id": "work", "label": "Обработать"}]},
+                {"condition": "нет", "path": []},
+            ]},
+            {"type": "serviceTask", "id": "after", "label": "Дальше"},
+            {"type": "endEvent", "id": "e"},
+        ]}
+        res = await client.call_tool("bpmn_render", {"process": empty_join, "output_path": "empty-join"})
+        check(not res.is_error, "render empty branch with join: " + (text_of(res)[:300] if res.is_error else "ok"))
+        if not res.is_error:
+            root = ET.parse(payload(res)["bpmn"]).getroot()
+            pairs = {(f.get("sourceRef"), f.get("targetRef")) for f in root.iter() if f.tag.endswith("}sequenceFlow")}
+            check(("g", "g-join") in pairs and ("g", "after") not in pairs, f"empty branch goes into the join: {sorted(pairs)}")
+
+        # 3b. BPMN 2.0 rules found in the generator review (one case per fixed defect).
+        def S(i="s"): return {"type": "startEvent", "id": i}
+        def E(i): return {"type": "endEvent", "id": i}
+        def T(i): return {"type": "task", "id": i, "label": i}
+        def G(i, branches, join=True, kind="exclusiveGateway"):
+            return {"type": kind, "id": i, "label": i + "?", "has_join": join, "branches": branches}
+
+        async def render(name, proc):
+            return await client.call_tool("bpmn_render", {"process": proc, "output_path": f"rules/{name}"})
+
+        async def expect_error(name, proc, fragment):
+            r = await render(name, proc)
+            check(r.is_error and fragment in text_of(r), f"rule {name}: rejected with '{fragment}'" + ("" if r.is_error else " (was accepted)"))
+
+        async def xml_of(name, proc):
+            r = await render(name, proc)
+            check(not r.is_error, f"rule {name}: renders" + (": " + text_of(r)[:300] if r.is_error else ""))
+            return None if r.is_error else ET.parse(payload(r)["bpmn"]).getroot()
+
+        def local(el): return el.tag.rsplit("}", 1)[-1]
+        def flows_from(root, src): return [f for f in root.iter() if local(f) == "sequenceFlow" and f.get("sourceRef") == src]
+        def node(root, nid): return next((e for e in root.iter() if e.get("id") == nid), None)
+
+        root = await xml_of("same-target", [S(), G("g", [{"condition": "y", "path": []}, {"condition": "n", "path": []},
+                                                   {"condition": "m", "path": [T("a")]}], join=False), T("after"), E("e")])
+        if root is not None:
+            check(sorted(f.get("name") for f in flows_from(root, "g")) == ["m", "n", "y"], "rule same-target: every branch keeps its own flow and condition")
+        root = await xml_of("inclusive-default", [S(), G("g", [{"condition": "A", "path": []}, {"is_default": True, "path": []},
+                                                         {"condition": "C", "path": [T("c")]}], kind="inclusiveGateway"), T("n"), E("e")])
+        if root is not None:
+            default = node(root, node(root, "g").get("default"))
+            check(default is not None and not default.get("name") and not any(local(c) == "conditionExpression" for c in default),
+                  "rule inclusive-default: default attribute names the unconditioned default flow")
+        root = await xml_of("single-join", [S(), G("g", [{"condition": "y", "path": [T("a"), E("e1")]}, {"condition": "n", "path": []}]), T("after"), E("e")])
+        if root is not None:
+            check(node(root, "g-join") is None and {f.get("targetRef") for f in flows_from(root, "g")} == {"a", "after"},
+                  "rule single-join: a join with one incoming flow is removed")
+        await expect_error("all-end", [S(), G("g", [{"condition": "y", "path": [T("a"), E("e1")]}, {"condition": "n", "path": [E("e2")]}]), T("after"), E("e")], "ends before its join")
+        await expect_error("empty-last", [S(), T("a"), G("g", [{"condition": "y", "path": [E("e1")]}, {"condition": "n", "path": []}], join=False)], "nothing follows the gateway")
+        await expect_error("or-no-join", [S(), G("g", [{"condition": "A", "path": [T("a")]}, {"condition": "B", "path": [T("b")]}], join=False, kind="inclusiveGateway"), T("n"), E("e")], "once per branch")
+        await expect_error("and-xor-tail", [S(), {"type": "parallelGateway", "id": "p", "branches": [
+            [T("a"), G("x", [{"condition": "A", "path": [T("x1")]}, {"condition": "B", "path": [T("x2")]}], join=False)], [T("b")]]}, T("n"), E("e")], "wait for tokens")
+        await expect_error("catch-no-trigger", [S(), {"type": "intermediateCatchEvent", "id": "c"}, E("e")], "needs an eventDefinition")
+        await expect_error("timer-no-value", [S(), {"type": "intermediateCatchEvent", "id": "c", "eventDefinition": "timerEventDefinition"}, E("e")], "needs 'timer'")
+        await expect_error("one-branch", [S(), G("g", [{"condition": "y", "path": [T("a")]}]), E("e")], "at least two branches")
+        await expect_error("dup-id", [S(), T("t"), G("g", [{"condition": "y", "path": [T("t")]}, {"condition": "n", "path": [E("e1")]}], join=False), E("e")], "t")
+        await expect_error("next-unknown", [S(), G("g", [{"condition": "y", "path": [T("a")], "next": "nope"}, {"condition": "n", "path": []}], join=False), E("e")], "unknown element 'nope'")
+        await expect_error("next-start", [S(), G("g", [{"condition": "y", "path": [T("a")], "next": "s"}, {"condition": "n", "path": []}], join=False), E("e")], "start event 's'")
+        await expect_error("message-none-event", [
+            {"type": "pool", "id": "pa", "process_id": "pa_p", "label": "A", "process": [S("sa"), {"type": "sendTask", "id": "send", "label": "send"}, E("ea")],
+             "message_flows": [{"id": "m1", "source_ref": "send", "target_ref": "sb"}]},
+            {"type": "pool", "id": "pb", "process_id": "pb_p", "label": "B", "process": [S("sb"), E("eb")]}], "without messageEventDefinition")
+
+        root = await xml_of("spec-attrs", [S(), G("g", [{"condition": "y", "path": [T("a")]}, {"is_default": True, "path": [T("b")]}]), E("e")])
+        if root is not None:
+            check(root.get("targetNamespace"), "rule spec-attrs: definitions has targetNamespace")
+            g, flows = node(root, "g"), {f.get("targetRef"): f for f in flows_from(root, "g")}
+            check(g.get("default") == flows["b"].get("id"), "rule spec-attrs: exclusive gateway supports a default flow")
+            check(any(local(c) == "conditionExpression" and c.text == "y" for c in flows["a"])
+                  and not any(local(c) == "conditionExpression" for c in flows["b"]),
+                  "rule spec-attrs: conditional flow has conditionExpression, default flow has none")
+            check(g.get("gatewayDirection") == "Diverging" and node(root, "g-join").get("gatewayDirection") == "Converging",
+                  "rule spec-attrs: gatewayDirection is set on split and join")
+            res = await client.call_tool("bpmn_import", {"path": str(out_dir / "rules" / "spec-attrs.bpmn")})
+            if not res.is_error:
+                branches = payload(res)["process"][1]["branches"]
+                check(any(b.get("is_default") for b in branches) and "default_flow" not in payload(res)["process"][1],
+                      "rule spec-attrs: import keeps the exclusive default branch")
+
+        # Import of a foreign file: one branch ends on its own, the join has another id, the default has a name.
+        root = await xml_of("foreign-src", [S(), G("g", [{"condition": "y", "path": [T("a"), E("e1")]}, {"condition": "n", "path": [T("b")]},
+                                                     {"is_default": True, "label": "иначе", "path": [T("c")]}]), T("after"), E("e")])
+        if root is not None:
+            src = out_dir / "rules" / "foreign-src.bpmn"
+            foreign = out_dir / "rules" / "foreign.bpmn"
+            foreign.write_text(src.read_text(encoding="utf-8").replace("g-join", "Gateway_X"), encoding="utf-8")
+            res = await client.call_tool("bpmn_import", {"path": str(foreign)})
+            check(not res.is_error, "import foreign: a join that one branch never reaches is imported" + (": " + text_of(res)[:300] if res.is_error else ""))
+            if not res.is_error:
+                gw = payload(res)["process"][1]
+                check(gw.get("join_id") == "Gateway_X" and any(b.get("label") == "иначе" for b in gw["branches"]),
+                      "import foreign: join id and default label survive")
+
+        # 3c. Layout: a loop back next to a split is routed around, not across the branches.
+        loop = [S(), {"type": "businessRuleTask", "id": "ab", "label": "Антибот"},
+                G("v", [{"condition": "бот", "path": [T("decoy"), E("e_bot")]},
+                        {"condition": "не уверен", "path": [{"type": "userTask", "id": "stub", "label": "Клик"}], "next": "ab"},
+                        {"condition": "человек", "path": []}], join=False),
+                T("take"), E("e")]
+        res = await render("loop-back", loop)
+        check(not res.is_error, "layout loop-back: renders")
+        if not res.is_error:
+            sys.path.insert(0, str(ROOT))
+            from layout_polish import count_crossings
+            n = count_crossings(Path(payload(res)["bpmn"]).read_text(encoding="utf-8"))
+            check(n == 0, f"layout loop-back: no crossings ({n})")
+
+        # 4. Upstream fixture corpus: .bpmn -> JSON -> render.
+        EXPECTED_REFUSALS = {"parallel_gateway_no_join", "two_start_events"}
+        for fixture in sorted(FIXTURES.glob("*.bpmn")):
+            imp = await client.call_tool("bpmn_import", {"path": str(fixture)})
+            if imp.is_error:
+                # only these two are not valid input for this format; every other fixture must import
+                check(fixture.stem in EXPECTED_REFUSALS, f"fixture {fixture.name}: import refused ({text_of(imp)[:120]})")
+                continue
+            res = await client.call_tool("bpmn_render", {"process": payload(imp)["process"], "output_path": f"fixtures/{fixture.stem}"})
+            ok = not res.is_error and not payload(res)["warnings"]
+            check(ok, f"fixture {fixture.name}: " + ("ok" if ok else (text_of(res)[:200] if res.is_error else str(payload(res)["warnings"]))))
+
+    print(f"\noutput: {out_dir}")
+    print("RESULT:", "ALL PASSED" if not failures else f"{len(failures)} FAILED")
+    sys.exit(1 if failures else 0)
+
+
+asyncio.run(main())
