@@ -807,6 +807,41 @@ async def main() -> None:
                   "data: data_unsupported.bpmn without the pool renders after import "
                   + (text_of(res)[:300] if res.is_error else str(payload(res)["warnings"])))
 
+        # 2m. data: bpmn_lint and the drawing rules know data (criterion 6).
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import bpmn_lint
+
+        def with_di(xml, shapes=None, edges=None):
+            """The same file with the given BPMNShape bounds (x, y, w, h) and BPMNEdge waypoints."""
+            root = ET.fromstring(xml)
+            for el in root.iter():
+                ident = el.get("bpmnElement")
+                if tag(el) == "BPMNShape" and ident in (shapes or {}):
+                    bounds = next(b for b in el if tag(b) == "Bounds")
+                    for k, v in zip(("x", "y", "width", "height"), shapes[ident]):
+                        bounds.set(k, f"{v:g}")
+                if tag(el) == "BPMNEdge" and ident in (edges or {}):
+                    for w in [w for w in el if tag(w) == "waypoint"]:
+                        el.remove(w)
+                    for k, (x, y) in enumerate(edges[ident]):
+                        el.insert(k, ET.Element("{http://www.omg.org/spec/DD/20100524/DI}waypoint", {"x": f"{x:g}", "y": f"{y:g}"}))
+            return ET.tostring(root, encoding="unicode")
+
+        rendered = {name: data for name, _, data in data_renders}
+        lanes_xml = Path(rendered["pool with lanes"]["bpmn"]).read_text(encoding="utf-8")
+        check(bpmn_lint.lint(lanes_xml) == [] and bpmn_lint.drawing_problems(lanes_xml) == [],
+              f"data lint: criterion 1 diagram has no lint or drawing remarks "
+              f"{bpmn_lint.lint(lanes_xml) + bpmn_lint.drawing_problems(lanes_xml)}")
+        undrawn = re.sub(r'<bpmndi:BPMNShape [^>]*bpmnElement="request_doc".*?</bpmndi:BPMNShape>', "", lanes_xml, flags=re.S)
+        undrawn = re.sub(r'<bpmndi:BPMNEdge [^>]*bpmnElement="approve_out_registry".*?</bpmndi:BPMNEdge>', "", undrawn, flags=re.S)
+        problems = bpmn_lint.lint(undrawn)
+        check({"dataObjectReference request_doc is not drawn", "dataOutputAssociation approve_out_registry is not drawn"} <= set(problems),
+              f"data lint: data without DI are named as not drawn {problems}")
+        oblique = with_di(lanes_xml, edges={"approve_in_request_doc": [(675, 500), (700, 480)]})
+        problems = bpmn_lint.drawing_problems(oblique)
+        check(problems == [], f"data lint: an oblique data link is not an oblique arrow {problems}")
+
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
         check(bad.is_error and "Invalid process JSON" in text_of(bad), "invalid process -> tool error: " + text_of(bad)[:200])

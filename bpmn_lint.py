@@ -20,6 +20,8 @@ ACTIVITIES = {"task", "userTask", "serviceTask", "sendTask", "receiveTask", "bus
               "manualTask", "scriptTask", "callActivity", "subProcess", "transaction"}
 EVENTS = {"startEvent", "endEvent", "intermediateThrowEvent", "intermediateCatchEvent", "boundaryEvent"}
 FLOW_NODES = GATEWAYS | ACTIVITIES | EVENTS
+DATA = {"dataObjectReference", "dataStoreReference"}
+DATA_LINKS = {"dataInputAssociation", "dataOutputAssociation"}
 
 
 def _local(tag: str) -> str:
@@ -242,7 +244,8 @@ def lint(xml: str, check_di: bool = True) -> list[str]:
     if check_di and root.find(f".//{{{DI}}}BPMNDiagram") is not None:
         drawn = {d.get("bpmnElement") for d in root.iter()
                  if d.tag in (f"{{{DI}}}BPMNShape", f"{{{DI}}}BPMNEdge")}
-        drawable = FLOW_NODES | {"sequenceFlow", "messageFlow", "lane", "participant", "textAnnotation", "association"}
+        drawable = FLOW_NODES | DATA | DATA_LINKS | {"sequenceFlow", "messageFlow", "lane", "participant",
+                                                     "textAnnotation", "association"}
         for el in root.iter():
             if el.tag.startswith("{" + BPMN) and _local(el.tag) in drawable and el.get("id") not in drawn:
                 out.append(f"{_local(el.tag)} {el.get('id')} is not drawn")
@@ -253,9 +256,9 @@ def drawing_problems(xml: str) -> list[str]:
     """Drawing rules for the laid-out file: arrows only horizontal or vertical."""
     root = ET.fromstring(xml)
     out = []
-    # undirected associations to text annotations are dotted links, not arrows
-    plain = {el.get("id") for el in root.iter() if _local(el.tag) == "association"
-             and el.get("associationDirection", "None") == "None"}
+    # undirected associations to text annotations and links to data are dotted links, not arrows
+    plain = {el.get("id") for el in root.iter() if (_local(el.tag) == "association"
+             and el.get("associationDirection", "None") == "None") or _local(el.tag) in DATA_LINKS}
     for edge in root.iter(f"{{{DI}}}BPMNEdge"):
         if edge.get("bpmnElement") in plain:
             continue
