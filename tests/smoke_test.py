@@ -18,6 +18,8 @@ from pathlib import Path
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
+sys.stdout.reconfigure(encoding="utf-8")  # redirected stdout on Windows is cp1252 and cannot print Cyrillic
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 # .bpmn of PURCHASE_RU, TWO_POOLS and ADVANCED as rendered before data objects were added.
