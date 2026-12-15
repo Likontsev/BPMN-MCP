@@ -199,6 +199,7 @@ DATA_POOL_LANES = {
 }
 
 # Two pools, each with its own data object and data store, and a message flow between them.
+# The support pool reads its store, so data_inputs refer to a data store too.
 DATA_TWO_POOLS = {
     "process": [
         {
@@ -218,7 +219,7 @@ DATA_TWO_POOLS = {
             "process": [
                 {"type": "startEvent", "id": "s_start"},
                 {"type": "receiveTask", "id": "receive_request", "label": "Получить обращение",
-                 "data_outputs": ["s_doc", "s_db"]},
+                 "data_inputs": ["s_db"], "data_outputs": ["s_doc"]},
                 {"type": "endEvent", "id": "s_end"},
                 {"type": "dataObject", "id": "s_doc", "label": "Карточка обращения"},
                 {"type": "dataStore", "id": "s_db", "label": "CRM"},
@@ -540,7 +541,12 @@ async def main() -> None:
                 check(ident in by_id and parent[by_id[ident]].get("id") == process_id, f"data: {ident} in {process_id}")
             shapes = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNShape"}
             edges = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNEdge"}
-            links = {"send_request_in_c_doc", "send_request_out_c_db", "receive_request_out_s_doc", "receive_request_out_s_db"}
+            read = by_id.get("receive_request_in_s_db")
+            check(read is not None and tag(read) == "dataInputAssociation" and parent[read].get("id") == "receive_request"
+                  and [c.text for c in read if tag(c) == "sourceRef"] == ["s_db"]
+                  and [c.text for c in read if tag(c) == "targetRef"] == ["receive_request_data_target"],
+                  "data: dataInputAssociation receive_request_in_s_db reads the data store")
+            links = {"send_request_in_c_doc", "send_request_out_c_db", "receive_request_out_s_doc", "receive_request_in_s_db"}
             check({"c_doc", "c_db", "s_doc", "s_db"} <= shapes and links | {"mf_request"} <= edges,
                   f"data: two pools have DI for data (missing edges {sorted(links - edges)})")
 
@@ -550,11 +556,11 @@ async def main() -> None:
             change(*(pool["process"] for pool in proc["process"]))
             return proc
         def same_data_id(customer, support):
-            support[1]["data_outputs"] = ["c_doc", "s_db"]
+            support[1]["data_outputs"] = ["c_doc"]
             support[3]["id"] = "c_doc"
         def derived_store_id(customer, support): support[2]["id"] = "c_db_store"
         def derived_link_id(customer, support): support[0]["id"] = "send_request_out_c_db"
-        def foreign_data(customer, support): support[1]["data_outputs"] = ["s_doc", "c_db"]
+        def foreign_data(customer, support): support[1]["data_inputs"] = ["c_db"]
         for name, change, ident in (("same data id in two pools", same_data_id, "c_doc"),
                                     ("derived store id taken in another pool", derived_store_id, "c_db_store"),
                                     ("derived link id taken in another pool", derived_link_id, "send_request_out_c_db"),
