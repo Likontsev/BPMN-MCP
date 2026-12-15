@@ -916,6 +916,44 @@ async def main() -> None:
             problems = bpmn_lint.drawing_problems(xml) + bpmn_lint.lint(xml)
             check(problems == [], f"data layout {name}: rendered file has no drawing or lint remarks {problems}")
 
+        # reduce_crossings with data: in eg_next_3 the loop back crosses a branch and is rerouted
+        # over the top row, where bpmn-auto-layout puts one of the two data objects of "Take test".
+        # The data shape is an obstacle: the new route goes above it, not through it.
+        exam = bpmn_server.BpmnJsonGenerator().create_bpmn_json((FIXTURES / "eg_next_3.bpmn").read_text(encoding="utf-8"))
+        next(el for el in exam if el["id"] == "Activity_0nhhj6o")["data_inputs"] = ["ticket", "notes"]
+        exam += [{"type": "dataObject", "id": "ticket", "label": "Билет"}, {"type": "dataObject", "id": "notes", "label": "Конспект"}]
+        raw = bpmn_server.BpmnXmlGenerator().create_bpmn_xml(bpmn_server._normalize_process(exam))
+        laid = bpmn_server._layout(raw)[0]
+        rerouted = layout_polish.reduce_crossings(laid)
+        loop_id = "Gateway_1tdlk7g-Activity_1seg49t"
+
+        def waypoints(xml, ident):
+            ed = next(el for el in ET.fromstring(xml).iter() if tag(el) == "BPMNEdge" and el.get("bpmnElement") == ident)
+            return [(float(w.get("x")), float(w.get("y"))) for w in ed if tag(w) == "waypoint"]
+
+        data_rects = bounds_of(laid, ["ticket", "notes"])
+
+        def through_data(xml):
+            pts = waypoints(xml, loop_id)
+            return [i for i, r in data_rects.items() if any(bpmn_lint.segment_enters(a, b, r) for a, b in zip(pts, pts[1:]))]
+        no_data = re.sub(r'<bpmndi:BPMNShape [^>]*bpmnElement="(ticket|notes)".*?</bpmndi:BPMNShape>', "", laid, flags=re.S)
+        blind = layout_polish.reduce_crossings(no_data)
+        check(layout_polish.count_crossings(laid) > 0 and layout_polish.count_crossings(rerouted) == 0
+              and waypoints(rerouted, loop_id) != waypoints(laid, loop_id),
+              f"data crossings: reduce_crossings reroutes the loop back of eg_next_3 with data "
+              f"({layout_polish.count_crossings(laid)} -> {layout_polish.count_crossings(rerouted)} crossings)")
+        check(through_data(rerouted) == [] and through_data(blind) != [] and bpmn_lint.drawing_problems(rerouted) == [],
+              f"data crossings: data shapes are obstacles for reduce_crossings (route {waypoints(rerouted, loop_id)}, "
+              f"without data shapes {waypoints(blind, loop_id)}, remarks {bpmn_lint.drawing_problems(rerouted)})")
+        res = await client.call_tool("bpmn_render", {"process": exam, "output_path": "data-crossings"})
+        if res.is_error:
+            check(False, "data crossings: eg_next_3 with data renders: " + text_of(res)[:300])
+        else:
+            xml = Path(payload(res)["bpmn"]).read_text(encoding="utf-8")
+            check(not payload(res)["warnings"] and layout_polish.count_crossings(xml) == 0 and bpmn_lint.lint(xml) == []
+                  and {"ticket", "notes"} <= set(bounds_of(xml, ["ticket", "notes"])),
+                  f"data crossings: eg_next_3 with data renders without warnings, crossings or missing DI {payload(res)['warnings']}")
+
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
         check(bad.is_error and "Invalid process JSON" in text_of(bad), "invalid process -> tool error: " + text_of(bad)[:200])
