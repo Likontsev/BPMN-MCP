@@ -31,7 +31,7 @@ from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
 from bpmn_assistant.services.bpmn_json_generator import BpmnJsonGenerator  # noqa: E402
 from bpmn_assistant.services.bpmn_xml_generator import BpmnXmlGenerator  # noqa: E402
 from bpmn_lint import drawing_problems, lint, naming_problems  # noqa: E402
-from layout_polish import count_crossings, order_branches, reduce_crossings  # noqa: E402
+from layout_polish import count_crossings, order_branches, place_data, reduce_crossings  # noqa: E402
 
 logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
 log = logging.getLogger("bpmn-mcp")
@@ -283,11 +283,12 @@ def bpmn_render(
         )
 
     # Lay out with the generator's flow order and with the main branch first; keep the variant
-    # with fewer crossings after rerouting (ties keep the generator's order).
+    # with fewer crossings after rerouting and moving data off other edges (ties keep the
+    # generator's order).
     variants = []
     for source_xml in dict.fromkeys((raw_xml, order_branches(raw_xml))):
         xml_v, warn_v = _layout(source_xml)
-        xml_v = reduce_crossings(xml_v)
+        xml_v = place_data(reduce_crossings(xml_v))
         variants.append((count_crossings(xml_v), len(variants), xml_v, warn_v))
     _, _, laid_out_xml, layout_warnings = min(variants, key=lambda v: v[:2])
     missing = _missing_di(laid_out_xml)

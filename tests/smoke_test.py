@@ -842,6 +842,80 @@ async def main() -> None:
         problems = bpmn_lint.drawing_problems(oblique)
         check(problems == [], f"data lint: an oblique data link is not an oblique arrow {problems}")
 
+        # No edge runs through a data element or along a data link. bpmn-auto-layout puts both
+        # data elements of a task in a branch above it, one over the other (prototype (a) in
+        # tasks/plan.md), and runs a message flow through the data of two pools (task 4); the
+        # linter names it, place_data moves the element to a free spot next to its task.
+        import server as bpmn_server
+        import layout_polish
+        place_data = getattr(layout_polish, "place_data", None)
+        check(place_data is not None, "data layout: layout_polish.place_data exists")
+
+        def before_placing(proc):
+            raw = bpmn_server.BpmnXmlGenerator().create_bpmn_xml(bpmn_server._normalize_process(proc))
+            return layout_polish.reduce_crossings(bpmn_server._layout(raw)[0])
+
+        def bounds_of(xml, ids):
+            root = ET.fromstring(xml)
+            found = {el.get("bpmnElement"): next(b for b in el if tag(b) == "Bounds") for el in root.iter() if tag(el) == "BPMNShape"}
+            return {i: tuple(float(found[i].get(k)) for k in ("x", "y", "width", "height")) for i in ids if i in found}
+
+        def pools_holding(xml, ids):
+            pools = [el.get("id") for el in ET.fromstring(xml).iter() if tag(el) == "participant"]
+            b = bounds_of(xml, pools + ids)
+            return {i: [p for p in pools if b[p][0] <= b[i][0] and b[i][0] + b[i][2] <= b[p][0] + b[p][2]
+                        and b[p][1] <= b[i][1] and b[i][1] + b[i][3] <= b[p][1] + b[p][3]] for i in ids}
+
+        proto_a = json.loads(json.dumps(DATA_SIMPLE))
+        proto_a["process"][1]["branches"][0]["path"][0]["data_outputs"] = ["registry"]
+        proto_a["process"][-1] = {"type": "dataStore", "id": "registry", "label": "Реестр заявок"}
+        cases = [
+            ("prototype (a)", proto_a, ["registry", "request_doc"],
+             {"registry": (391, 140, 50, 50), "request_doc": (398, 80, 36, 50)},
+             ["edge review_in_request_doc passes through data element registry",
+              "data link review_out_registry runs along edge review_in_request_doc"]),
+            ("simple process", DATA_SIMPLE, ["request_doc", "review_note"],
+             {"request_doc": (398, 140, 36, 50), "review_note": (398, 80, 36, 50)},
+             ["edge review_out_review_note passes through data element request_doc",
+              "data link review_in_request_doc runs along edge review_out_review_note"]),
+            ("two pools", DATA_TWO_POOLS, ["c_doc", "c_db", "s_doc", "s_db"],
+             {"c_doc": (318, 270, 36, 50), "s_db": (311, 440, 50, 50)},
+             ["edge mf_request passes through data element c_doc", "edge mf_request passes through data element s_db",
+              "data link send_request_in_c_doc runs along edge mf_request",
+              "data link receive_request_in_s_db runs along edge mf_request"]),
+        ]
+        for name, proc, ids, where, expected in cases:
+            before = before_placing(proc)
+            was = bounds_of(before, ids)
+            check(all(was.get(i) == b for i, b in where.items()), f"data layout {name}: bpmn-auto-layout puts data at {was}")
+            problems = bpmn_lint.drawing_problems(before)
+            check(set(expected) <= set(problems), f"data layout {name}: linter names the overlap before placing {problems}")
+            if place_data is None:
+                continue
+            after = place_data(before)
+            moved = bounds_of(after, ids)
+            print(f"    {name}: data before {was}, after {moved}")
+            problems = bpmn_lint.drawing_problems(after)
+            check(problems == [] and bpmn_lint.lint(after) == [] and place_data(after) == after,
+                  f"data layout {name}: after place_data the linter is silent and a second pass changes nothing "
+                  f"{problems + bpmn_lint.lint(after)}")
+            check({i: b[2:] for i, b in moved.items()} == {i: b[2:] for i, b in was.items()},
+                  f"data layout {name}: data keep their size")
+            held_before, held_after = pools_holding(before, ids), pools_holding(after, ids)
+            check(all(held_after[i] == pools for i, pools in held_before.items() if pools),
+                  f"data layout {name}: data inside a pool stay in it (before {held_before}, after {held_after})")
+        # bpmn_render places data the same way: the files of the scenarios above are clean.
+        res = await client.call_tool("bpmn_render", {"process": proto_a, "output_path": "data-prototype-a"})
+        check(not res.is_error and not payload(res)["warnings"],
+              "data layout: prototype (a) renders without warnings " + (text_of(res)[:300] if res.is_error else str(payload(res)["warnings"])))
+        for name, data in [("prototype (a)", payload(res) if not res.is_error else None)] + [
+                (n, rendered.get(n)) for n in ("simple process", "two pools", "pool with lanes")]:
+            if data is None:
+                continue
+            xml = Path(data["bpmn"]).read_text(encoding="utf-8")
+            problems = bpmn_lint.drawing_problems(xml) + bpmn_lint.lint(xml)
+            check(problems == [], f"data layout {name}: rendered file has no drawing or lint remarks {problems}")
+
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
         check(bad.is_error and "Invalid process JSON" in text_of(bad), "invalid process -> tool error: " + text_of(bad)[:200])

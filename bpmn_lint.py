@@ -14,6 +14,7 @@ from collections import defaultdict, deque
 
 BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 DI = "http://www.omg.org/spec/BPMN/20100524/DI"
+DC = "http://www.omg.org/spec/DD/20100524/DC"
 
 GATEWAYS = {"exclusiveGateway", "inclusiveGateway", "parallelGateway", "eventBasedGateway", "complexGateway"}
 ACTIVITIES = {"task", "userTask", "serviceTask", "sendTask", "receiveTask", "businessRuleTask",
@@ -252,8 +253,109 @@ def lint(xml: str, check_di: bool = True) -> list[str]:
     return out
 
 
+def edge_ends(root: ET.Element) -> dict[str, tuple[str | None, str | None]]:
+    """Source and target of every edge element by id.
+
+    A data association has no sourceRef/targetRef attributes: its ends are the data element
+    (a sourceRef child of an input, a targetRef child of an output) and the activity that holds it.
+    """
+    ends = {}
+    for owner in root.iter():
+        for el in owner:
+            kind, ident = _local(el.tag), el.get("id")
+            if kind == "dataInputAssociation":
+                ends[ident] = (next((c.text for c in el if _local(c.tag) == "sourceRef"), None), owner.get("id"))
+            elif kind == "dataOutputAssociation":
+                ends[ident] = (owner.get("id"), next((c.text for c in el if _local(c.tag) == "targetRef"), None))
+            elif el.get("sourceRef") is not None:
+                ends[ident] = (el.get("sourceRef"), el.get("targetRef"))
+    return ends
+
+
+def segment_enters(a, b, rect, margin=1.0) -> bool:
+    """Segment a-b (any direction) passes through the interior of rect (x, y, w, h) shrunk by margin."""
+    x0, y0 = a
+    dx, dy = b[0] - x0, b[1] - y0
+    left, top = rect[0] + margin, rect[1] + margin
+    right, bottom = rect[0] + rect[2] - margin, rect[1] + rect[3] - margin
+    lo, hi = 0.0, 1.0
+    for p, q in ((-dx, x0 - left), (dx, right - x0), (-dy, y0 - top), (dy, bottom - y0)):
+        if abs(p) < 1e-9:
+            if q <= 0:
+                return False
+        elif p < 0:
+            lo = max(lo, q / p)
+        else:
+            hi = min(hi, q / p)
+    return hi - lo > 1e-9
+
+
+def shared_length(a, b, c, d) -> float:
+    """Length along which segment c-d lies on segment a-b (both may be oblique)."""
+    ux, uy = b[0] - a[0], b[1] - a[1]
+    length = (ux * ux + uy * uy) ** 0.5
+    if length < 1e-9:
+        return 0.0
+
+    def along(p):
+        return ((p[0] - a[0]) * ux + (p[1] - a[1]) * uy) / length
+
+    def off(p):
+        return abs((p[0] - a[0]) * uy - (p[1] - a[1]) * ux) / length
+
+    if off(c) > 0.5 or off(d) > 0.5:
+        return 0.0
+    t1, t2 = sorted((along(c), along(d)))
+    return max(0.0, min(length, t2) - max(0.0, t1))
+
+
+def data_collisions(shapes, edges) -> list[tuple[str, str, str]]:
+    """Edges that run through a data element or along a data link, on one diagram plane.
+
+    shapes: {id: (kind, (x, y, w, h))}; edges: [(id, kind, source, target, waypoints)] in DI order.
+    Returns (edge, "through", data element) when an edge passes through a data element that is
+    not one of its ends, and (data link, "along", other edge) when a segment of a data link lies
+    on a segment of another edge. Two edges between the same pair of elements are not compared.
+    """
+    out = []
+    data = [(i, r) for i, (kind, r) in shapes.items() if kind in DATA]
+    for k, (ident, kind, s, t, pts) in enumerate(edges):
+        segs = list(zip(pts, pts[1:]))
+        for did, r in data:
+            if did not in (s, t) and any(segment_enters(a, b, r) for a, b in segs):
+                out.append((ident, "through", did))
+        if kind not in DATA_LINKS:
+            continue
+        for j, (other, kind2, s2, t2, pts2) in enumerate(edges):
+            if j == k or (kind2 in DATA_LINKS and j < k) or {s, t} == {s2, t2}:
+                continue
+            if any(shared_length(a, b, c, d) > 1 for a, b in segs for c, d in zip(pts2, pts2[1:])):
+                out.append((ident, "along", other))
+    return out
+
+
+def plane_geometry(root: ET.Element):
+    """(shapes, edges) of every BPMNPlane in the form data_collisions takes."""
+    kinds = {el.get("id"): _local(el.tag) for el in root.iter() if el.get("id") and el.tag.startswith("{" + BPMN)}
+    ends = edge_ends(root)
+    for plane in root.iter(f"{{{DI}}}BPMNPlane"):
+        shapes, edges = {}, []
+        for sh in plane.iter(f"{{{DI}}}BPMNShape"):
+            b = sh.find(f"{{{DC}}}Bounds")
+            if b is not None:
+                shapes[sh.get("bpmnElement")] = (kinds.get(sh.get("bpmnElement"), ""),
+                                                 tuple(float(b.get(k)) for k in ("x", "y", "width", "height")))
+        for ed in plane.iter(f"{{{DI}}}BPMNEdge"):
+            ident = ed.get("bpmnElement")
+            s, t = ends.get(ident, (None, None))
+            pts = [(float(w.get("x")), float(w.get("y"))) for w in ed if _local(w.tag) == "waypoint"]
+            edges.append((ident, kinds.get(ident, ""), s, t, pts))
+        yield shapes, edges
+
+
 def drawing_problems(xml: str) -> list[str]:
-    """Drawing rules for the laid-out file: arrows only horizontal or vertical."""
+    """Drawing rules for the laid-out file: arrows only horizontal or vertical; no edge runs
+    through a data element and no data link runs along another edge."""
     root = ET.fromstring(xml)
     out = []
     # undirected associations to text annotations and links to data are dotted links, not arrows
@@ -267,6 +369,12 @@ def drawing_problems(xml: str) -> list[str]:
             if abs(x1 - x2) > 0.5 and abs(y1 - y2) > 0.5:
                 out.append(f"edge {edge.get('bpmnElement')} has an oblique segment ({x1:g},{y1:g})-({x2:g},{y2:g})")
                 break
+    for shapes, edges in plane_geometry(root):
+        for edge, how, other in data_collisions(shapes, edges):
+            if how == "through":
+                out.append(f"edge {edge} passes through data element {other}")
+            else:
+                out.append(f"data link {edge} runs along edge {other}")
     return out
 
 
