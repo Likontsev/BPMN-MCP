@@ -149,12 +149,12 @@
 **Description:** Файлы из bpmn-js и Camunda Modeler импортируются с данными, а то, что формат не выражает, называется в `warnings` и не валит импорт (критерий 3).
 
 **Acceptance criteria:**
-- [ ] Новые фикстуры в стиле bpmn-js: `tests/fixtures/data_simple.bpmn` (простой процесс), `tests/fixtures/data_pool_lanes.bpmn` (пул с дорожками). Импорт читает объекты, хранилища и связи задач, `warnings` пуст
-- [ ] `tests/fixtures/data_unsupported.bpmn` с `dataState`, связью события с данными и `dataInput` процесса: импорт проходит, в `warnings` три строки, в каждой - что пропущено и id; ассоциация аннотации к пропущенному элементу тоже пропущена с записью в `warnings`, а не валит импорт
-- [ ] Общий цикл по `tests/fixtures/*.bpmn` подхватывает три новые фикстуры и рисует их без предупреждений раскладки
+- [x] Новые фикстуры в стиле bpmn-js: `tests/fixtures/data_simple.bpmn` (простой процесс), `tests/fixtures/data_pool_lanes.bpmn` (пул с дорожками). Импорт читает объекты, хранилища и связи задач, `warnings` пуст
+- [x] `tests/fixtures/data_unsupported.bpmn` с `dataState`, связью события с данными и `dataInput` процесса: импорт проходит, в `warnings` три строки, в каждой - что пропущено и id; ассоциация аннотации к пропущенному элементу тоже пропущена с записью в `warnings`, а не валит импорт
+- [x] Общий цикл по `tests/fixtures/*.bpmn` подхватывает три новые фикстуры и рисует их без предупреждений раскладки
 
 **Verification:**
-- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+- [x] `smoke_test.py` - `RESULT: ALL PASSED`
 
 **Dependencies:** Task 6
 
@@ -164,8 +164,8 @@
 
 ## Checkpoint: Импорт
 
-- [ ] Критерии спецификации 2, 3 выполнены
-- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+- [x] Критерии спецификации 2, 3 выполнены
+- [x] `smoke_test.py` - `RESULT: ALL PASSED`
 
 ## Task 8: Линтер, раскладка и HTML-просмотр
 
