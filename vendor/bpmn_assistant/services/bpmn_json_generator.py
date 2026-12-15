@@ -1,3 +1,4 @@
+import re
 import xml.etree.ElementTree as ET
 from collections import deque
 from typing import Any, Callable, Optional
@@ -90,15 +91,15 @@ class BpmnJsonGenerator:
                 definition = next((element for element in self.root.iter() if element.get('id') == child.get(attribute)
                                    and element.tag.split('}')[-1] == definition_kind), None)
                 for state in child.findall('{*}dataState'):
-                    self.warnings.append(f"Skipped dataState {_described(state)} of {what} {child.get('id')}: "
+                    self.warnings.append(f"Skipped dataState {_described(state)} of {what} {_shown(child.get('id'))}: "
                                          'data states are not supported.')
                 # the metamodel lets the state sit on the dataObject or dataStore the reference points to
                 for state in definition.findall('{*}dataState') if definition is not None else []:
-                    self.warnings.append(f"Skipped dataState {_described(state)} of {what} {child.get('id')} "
-                                         f"({definition_kind} {definition.get('id')}): data states are not supported.")
+                    self.warnings.append(f"Skipped dataState {_described(state)} of {what} {_shown(child.get('id'))} "
+                                         f"({definition_kind} {_shown(definition.get('id'))}): data states are not supported.")
                 if kind == 'dataObjectReference' and definition is not None and definition.get('isCollection') in ('true', '1'):
-                    self.warnings.append(f"Skipped the collection marker of data object {child.get('id')} "
-                                         f"(dataObject {definition.get('id')}): collections are not supported.")
+                    self.warnings.append(f"Skipped the collection marker of data object {_shown(child.get('id'))} "
+                                         f"(dataObject {_shown(definition.get('id'))}): collections are not supported.")
             elif kind == 'ioSpecification':
                 for item in child:
                     item_kind = item.tag.split('}')[-1]
@@ -114,14 +115,15 @@ class BpmnJsonGenerator:
             if link_kind not in ('dataInputAssociation', 'dataOutputAssociation'):
                 continue
             if not activity:
-                self.warnings.append(f"Skipped data link {child.get('id')} of {kind} {element.get('id')}: "
+                self.warnings.append(f"Skipped data link {_shown(child.get('id'))} of {kind} {_shown(element.get('id'))}: "
                                      'data links of events are not supported.')
                 continue
             end = 'sourceRef' if link_kind == 'dataInputAssociation' else 'targetRef'
             outside = [identifier for identifier in ((reference.text or '').strip() for reference in child.findall(f'{{*}}{end}'))
                        if identifier not in scope_data]
             if outside:
-                self.warnings.append(f"Skipped data link {child.get('id')} of {element.get('id')}: {', '.join(outside)} "
+                self.warnings.append(f"Skipped data link {_shown(child.get('id'))} of {_shown(element.get('id'))}: "
+                                     f"{', '.join(_shown(identifier) for identifier in outside)} "
                                      'is not a data object or data store of the same scope.')
 
     def _read_artifacts(self, scope):
@@ -135,10 +137,10 @@ class BpmnJsonGenerator:
             if item['type'] != 'association' or linked is None:
                 artifacts.append(item)
             elif data[linked] in DATA_REFERENCES:
-                self.warnings.append(f"Skipped association {item['id']}: annotations on data objects and data stores "
-                                     f'are not supported yet ({linked}).')
+                self.warnings.append(f"Skipped association {_shown(item['id'])}: annotations on data objects and data stores "
+                                     f'are not supported yet ({_shown(linked)}).')
             else:
-                self.warnings.append(f"Skipped association {item['id']}: it connects to {data[linked]} {linked}, "
+                self.warnings.append(f"Skipped association {_shown(item['id'])}: it connects to {data[linked]} {_shown(linked)}, "
                                      'which the import skips.')
         return artifacts
 
@@ -867,4 +869,19 @@ class BpmnJsonGenerator:
 
 def _described(element):
     """'name' (id) of an XML element, or just its id when it has no name."""
-    return f"'{element.get('name')}' ({element.get('id')})" if element.get('name') else element.get('id')
+    return f"{_quoted(element.get('name'))} ({_shown(element.get('id'))})" if element.get('name') else _shown(element.get('id'))
+
+
+# Names and ids in warnings come from someone else's file. Free text is quoted and cut, so it
+# reads as a piece of data and not as part of the message; an id that looks like one stays bare.
+WARNING_TEXT_LIMIT = 80
+
+
+def _quoted(text):
+    text = str(text)
+    return repr(text if len(text) <= WARNING_TEXT_LIMIT else text[:WARNING_TEXT_LIMIT - 3] + '...')
+
+
+def _shown(identifier):
+    identifier = identifier or ''
+    return identifier if len(identifier) <= WARNING_TEXT_LIMIT and re.fullmatch(r'[\w.-]+', identifier) else _quoted(identifier)
