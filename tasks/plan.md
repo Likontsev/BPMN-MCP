@@ -38,7 +38,7 @@ flowchart LR
 
 ### Phase 1: Риск раскладки
 - [x] Task 1: Окружение клона и эталонные `.bpmn` до изменений
-- [ ] Task 2: Прототип раскладки данных на конвейере сервера
+- [x] Task 2: Прототип раскладки данных на конвейере сервера
 
 ### Checkpoint: Прототип
 - [ ] Все данные из прототипа получили `BPMNShape` / `BPMNEdge`, конвейер не упал
@@ -78,6 +78,39 @@ flowchart LR
 | Новые рёбра меняют выбор варианта раскладки у старых схем | Med | Эталонные `.bpmn` из задачи 1; схемы без данных сравниваются побайтно |
 | Раскладка недетерминирована, и эталоны нельзя сравнивать побайтно | Low | Задача 1 сначала проверяет, что два прогона дают одинаковый файл; если нет - сравнение по нормализованному XML |
 | Импорт чужого файла падает целиком из-за ссылки на пропущенный элемент | Med | Пропуски идут в `warnings`, ассоциации к пропущенным элементам тоже пропускаются с записью в `warnings` |
+
+## Результат прототипа
+
+Задача 2, 2026-12-15. Код сервера не менялся. Скрипт и XML лежали во временной папке сессии и в репозиторий не попали.
+
+**Что прогоняли.** Два XML без DI в том виде, в каком их выдаёт `BpmnXmlGenerator` перед раскладкой. Основу снял генератор с JSON без данных, данные дописаны вручную в стиле bpmn-js, id по схеме выше:
+- (а) `Process_1`: развилка `check_needed`, в ветке «Да» `userTask review` читает `request_doc` (`dataObjectReference` + `dataObject request_doc_object`) и пишет в `registry` (`dataStoreReference`, `dataStore registry_store` в `definitions`). У задачи есть `property review_data_target name="__targetRef_placeholder"`, `dataInputAssociation review_in_request_doc` и `dataOutputAssociation review_out_registry`. Раскрытый подпроцесс `prepare`: `task draft` пишет в собственный `draft_doc` (`draft_out_draft_doc`).
+- (б) пул `company` с дорожками `clerk` и `manager` и развилкой `big`. `userTask approve` в ветке «Да» (дорожка `manager`) читает `request_doc` и пишет в `registry`. Набор элементов данных тот же, что в (а).
+
+Скрипт импортирует `server`, `layout_polish` и `bpmn_lint` и повторяет цикл `bpmn_render` дословно: `lint(raw, check_di=False)`, затем `_layout` по исходному XML и по `order_branches`, `reduce_crossings`, `count_crossings`, выбор варианта, `_missing_di`, предупреждения `drawing_problems`. После этого он отдельно проверяет DI данных, потому что их нет в `DRAWABLE`, и вызывает `lint(laid)` и `build_viewer_html`.
+
+```
+.venv/Scripts/python.exe <scratchpad>/proto-data/proto.py <scratchpad>/proto-data/proto_a.xml <scratchpad>/proto-data/proto_b.xml
+msedge --headless=new --screenshot=proto_b.png file:///<scratchpad>/proto-data/proto_b.html   # и --dump-dom
+```
+
+**(а) простой процесс и подпроцесс**
+- Конвейер не упал. Раскладка дала `warnings: []`, `ARTIFACT_PLACEMENT_FAILED` не было. Оба варианта раскладки построены, пересечений 0, выбран вариант 0.
+- DI полный: `BPMNShape` есть у `request_doc`, `registry` и `draft_doc`, `BPMNEdge` - у `review_in_request_doc`, `review_out_registry` и `draft_out_draft_doc`. Предупреждения, которые вернул бы `bpmn_render`, пусты.
+- `lint` до раскладки и `lint(laid)` с `check_di=True` выдали `[]`, `drawing_problems` тоже `[]`. `naming_problems` дал 3 совета по именам событий (`sp_start`, `sp_end`, `end`), к данным они не относятся.
+- `draft_doc` стоит внутри `prepare`, под `draft`, с зазором 20px.
+- **Дефект раскладки.** У `review` снизу идёт ветка «Нет», по бокам - потоки, поэтому пакет поставил оба артефакта сверху: `registry` (391,140,50,50) в 20px от задачи, `request_doc` (398,80,36,50) над ним. Ребро `review_in_request_doc` (416,130)-(416,210) проходит сквозь фигуру хранилища, а его участок 190-210 совпадает с `review_out_registry`. На скриншоте это выглядит как цепочка «Заявка - Реестр - Проверить заявку», подпись «Реестр заявок» наезжает на фигуру. `lint`, `drawing_problems` и `count_crossings` этого не видят.
+
+**(б) пул с дорожками**
+- Конвейер не упал, `warnings: []`, пересечений 0, выбран вариант 0.
+- DI полный: `BPMNShape` у `request_doc` и `registry`, `BPMNEdge` у `approve_in_request_doc` и `approve_out_registry`.
+- `lint(laid)`, `drawing_problems` и `naming_problems` выдали `[]`.
+- **Хранилище стоит внутри пула**, в дорожке `manager`, слева от `approve` (566,415,50,50), с зазором 20px. Объект `request_doc` стоит под задачей (668,500,36,50), тоже в `manager`, до нижней границы пула 10px. Пересечений с фигурами и рёбрами нет.
+- HTML собран через `build_viewer_html`. Встроенного браузера (`mcp__Claude_Browser__*`) у исполнителя не было, поэтому файл открыт в локальном headless Edge. На скриншоте хранилище «Реестр заявок» видно слева от «Согласовать», «Заявка» - под задачей, обе связи пунктирные и короткие. Строка статуса пустая, то есть bpmn-js импортировал схему без предупреждений, а в DOM есть фигуры `request_doc` и `registry`. В (а) так же видны все три фигуры данных и дефект, описанный выше.
+
+**Что не проверено.** `reduce_crossings` на данных не упал, но и ничего не перерисовал: пересечений не было ни в одном варианте. Ветка с `candidates` и `legal`, где фигуры данных служат препятствиями, не выполнялась. Риск «хранилище за пулом ломает `pool_of`» тоже не возник, потому что пакет поставил хранилище внутрь пула. `_counts` и `_missing_di` данные пока не видят: их нет в `DRAWABLE`, это работа задачи 3.
+
+**Решение: идём дальше к задаче 3.** Критерий чекпоинта выполнен: все данные получили `BPMNShape` / `BPMNEdge`, конвейер не упал, линтер чист. Связь сквозь хранилище, когда у задачи свободна только одна сторона, - дефект качества раскладки, а не отказ. Его разбирает задача 8 (раскладка и просмотр) или пользователь решает отдельно.
 
 ## Open Questions
 
