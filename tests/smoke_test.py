@@ -1047,6 +1047,39 @@ async def main() -> None:
             held_before, held_after = pools_holding(before, ids), pools_holding(after, ids)
             check(all(held_after[i] == pools for i, pools in held_before.items() if pools),
                   f"data layout {name}: data inside a pool stay in it (before {held_before}, after {held_after})")
+        # A moved data element crosses no new lane border. Hand-made DI: a vertical flow runs through
+        # data object D left of its task T in lane L2; the nearest free spot, above T, lies across the
+        # L1/L2 border at y=200. Without lanes D goes there; with lanes it has to stay inside L2.
+        def lane_case(lanes):
+            def shape(i, x, y, w, h):
+                return f'<bpmndi:BPMNShape id="{i}_di" bpmnElement="{i}"><dc:Bounds x="{x}" y="{y}" width="{w}" height="{h}"/></bpmndi:BPMNShape>'
+
+            def edge(i, pts):
+                return f'<bpmndi:BPMNEdge id="{i}_di" bpmnElement="{i}">' + "".join(
+                    f'<di:waypoint x="{x}" y="{y}"/>' for x, y in pts) + '</bpmndi:BPMNEdge>'
+            return ('<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" '
+                    'xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="defs">'
+                    '<collaboration id="c"><participant id="P" processRef="proc"/></collaboration><process id="proc">'
+                    + ('<laneSet id="ls"><lane id="L1"><flowNodeRef>A</flowNodeRef></lane><lane id="L2"><flowNodeRef>B</flowNodeRef>'
+                       '<flowNodeRef>T</flowNodeRef></lane></laneSet>' if lanes else '')
+                    + '<task id="A"/><task id="B"/><sequenceFlow id="AB" sourceRef="A" targetRef="B"/>'
+                    '<task id="T"><dataOutputAssociation id="T_D"><targetRef>D</targetRef></dataOutputAssociation></task>'
+                    '<dataObjectReference id="D" dataObjectRef="DO"/><dataObject id="DO"/></process>'
+                    '<bpmndi:BPMNDiagram id="dia"><bpmndi:BPMNPlane id="pl" bpmnElement="c">'
+                    + shape("P", 100, 50, 800, 400)
+                    + (shape("L1", 130, 50, 770, 150) + shape("L2", 130, 200, 770, 250) if lanes else '')
+                    + shape("A", 322, 80, 80, 60) + shape("B", 312, 380, 100, 60) + shape("T", 400, 250, 100, 80)
+                    + shape("D", 344, 230, 36, 50)
+                    + edge("AB", [(362, 140), (362, 380)]) + edge("T_D", [(400, 265), (380, 265)])
+                    + '</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></definitions>')
+        if place_data is not None:
+            free = bounds_of(place_data(lane_case(False)), ["D"]).get("D")
+            placed = bounds_of(place_data(lane_case(True)), ["D"]).get("D")
+            check(free is not None and free[1] < 200 < free[1] + free[3],
+                  f"data layout lanes: without lanes the nearest free spot for D lies across y=200 {free}")
+            check(placed is not None and placed != (344, 230, 36, 50) and 200 <= placed[1] and placed[1] + placed[3] <= 450,
+                  f"data layout lanes: place_data moves D but keeps it inside its lane L2 (y 200-450) {placed}")
+
         # bpmn_render places data the same way: the files of the scenarios above are clean.
         res = await client.call_tool("bpmn_render", {"process": proto_a, "output_path": "data-prototype-a"})
         check(not res.is_error and not payload(res)["warnings"],
