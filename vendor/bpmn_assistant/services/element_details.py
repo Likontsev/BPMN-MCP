@@ -1,4 +1,4 @@
-"""XML details for events, task repetition, text annotations, and data objects."""
+"""XML details for events, task repetition, text annotations, data objects, and data stores."""
 
 import xml.etree.ElementTree as ET
 
@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 ARTIFACT_TYPES = {'textAnnotation', 'association'}
 # Data elements live at the top level of their scope, like annotations, but are not
 # allowed beside pools or in the collaboration.
-DATA_TYPES = {'dataObject'}
+DATA_TYPES = {'dataObject', 'dataStore'}
 REFERENCE_TYPES = {
     'signalEventDefinition': ('signal', 'signalRef', None),
     'errorEventDefinition': ('error', 'errorRef', 'errorCode'),
@@ -93,13 +93,24 @@ def write_data_associations(element, node):
         ET.SubElement(association, 'targetRef').text = target
 
 
-def write_data_objects(process_element, process):
+def data_definition_id(item):
+    """Id of the hidden element behind a data reference: <id>_object or <id>_store."""
+    return f"{item['id']}_{'object' if item['type'] == 'dataObject' else 'store'}"
+
+
+def write_data_objects(process_element, process, root):
+    """Data references of a scope; a data object sits beside its reference, a data store goes to definitions."""
     for item in process:
         if item['type'] == 'dataObject':
             ET.SubElement(process_element, 'dataObjectReference', {
-                'id': item['id'], 'name': item['label'], 'dataObjectRef': f"{item['id']}_object",
+                'id': item['id'], 'name': item['label'], 'dataObjectRef': data_definition_id(item),
             })
-            ET.SubElement(process_element, 'dataObject', {'id': f"{item['id']}_object"})
+            ET.SubElement(process_element, 'dataObject', {'id': data_definition_id(item)})
+        elif item['type'] == 'dataStore':
+            ET.SubElement(process_element, 'dataStoreReference', {
+                'id': item['id'], 'name': item['label'], 'dataStoreRef': data_definition_id(item),
+            })
+            ET.SubElement(root, 'dataStore', {'id': data_definition_id(item), 'name': item['label']})
 
 
 def data_ids(node):

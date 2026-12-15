@@ -128,8 +128,8 @@ class BpmnXmlGenerator:
                     expression.set("xsi:type", "tFormalExpression")
                     expression.text = flow["condition"]
 
-        # Data objects are flow elements, so they precede the artifacts.
-        write_data_objects(process_element, process)
+        # Data references are flow elements, so they precede the artifacts.
+        write_data_objects(process_element, process, root)
         write_artifacts(process_element, process)
 
     def _write_subprocess_di(self, root, plane_id='Process_1'):

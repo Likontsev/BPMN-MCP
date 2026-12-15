@@ -60,7 +60,7 @@ class BPMNTask(BaseModel):
     lane_id: Optional[str] = None
     loop: Optional[Union[StandardLoop, MultiInstanceLoop]] = None
     boundary_events: List["BoundaryEvent"] = Field(default_factory=list)
-    data_inputs: Optional[List[str]] = None  # ids of data objects in the same scope
+    data_inputs: Optional[List[str]] = None  # ids of data objects or data stores in the same scope
     data_outputs: Optional[List[str]] = None
 
 
@@ -232,7 +232,14 @@ class DataObject(BaseModel):
     label: str
 
 
-BPMNProcessItem = Union[BPMNElement, TextAnnotation, Association, DataObject]
+class DataStore(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    type: Literal['dataStore']
+    id: str = Field(min_length=1)
+    label: str
+
+
+BPMNProcessItem = Union[BPMNElement, TextAnnotation, Association, DataObject, DataStore]
 
 
 class BPMNLane(BaseModel):

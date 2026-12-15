@@ -51,7 +51,7 @@ DRAWABLE = {
     "startEvent", "endEvent", "intermediateThrowEvent", "intermediateCatchEvent", "boundaryEvent",
     "exclusiveGateway", "inclusiveGateway", "parallelGateway", "eventBasedGateway",
     "sequenceFlow", "messageFlow", "association", "textAnnotation", "participant", "lane",
-    "dataObjectReference", "dataInputAssociation", "dataOutputAssociation",
+    "dataObjectReference", "dataStoreReference", "dataInputAssociation", "dataOutputAssociation",
 }
 
 GUIDE_PREFACE = """\

@@ -2,7 +2,7 @@ from pydantic import ValidationError
 
 from bpmn_assistant.core.enums import BPMNElementType
 from bpmn_assistant.core.schemas import (
-    Association, BPMNEvent, BPMNPool, BPMNTask, DataObject, ExclusiveGateway,
+    Association, BPMNEvent, BPMNPool, BPMNTask, DataObject, DataStore, ExclusiveGateway,
     InclusiveGateway, ParallelGateway, TextAnnotation,
     SubProcess, BoundaryEvent, TimerDefinition,
 )
@@ -115,6 +115,8 @@ def validate_element(element: dict) -> None:
         Association.model_validate(element)
     elif element['type'] == 'dataObject':
         DataObject.model_validate(element)
+    elif element['type'] == 'dataStore':
+        DataStore.model_validate(element)
     elif element['type'].endswith('Event'):
         BPMNEvent.model_validate(element)
         _validate_event(element)
@@ -213,8 +215,8 @@ def validate_details(process):
         for field in ('data_inputs', 'data_outputs'):
             for reference in node.get(field) or []:
                 if reference not in data:
-                    raise ValueError(f"{field} of '{node['id']}' refers to '{reference}', which is not a data object "
-                                     "at the top level of the same process or subprocess.")
+                    raise ValueError(f"{field} of '{node['id']}' refers to '{reference}', which is not a data object or data store "
+                                     "at the top level of the same process, pool or subprocess.")
     links = {}
     for node in nodes.values():
         if node.get('activity_ref'):

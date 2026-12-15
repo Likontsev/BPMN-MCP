@@ -154,6 +154,25 @@ DATA_SIMPLE = {
     ]
 }
 
+# A data store in a simple process and one inside an expanded subprocess: both stores go to
+# definitions, their references stay in their own scope.
+DATA_STORE_SIMPLE = {
+    "process": [
+        {"type": "startEvent", "id": "start", "label": "Заявка получена"},
+        {"type": "userTask", "id": "register", "label": "Зарегистрировать заявку",
+         "data_inputs": ["request_doc"], "data_outputs": ["registry"]},
+        {"type": "subProcess", "id": "archive", "label": "Архивирование", "process": [
+            {"type": "startEvent", "id": "sp_start"},
+            {"type": "task", "id": "store_copy", "label": "Сохранить копию", "data_outputs": ["archive_db"]},
+            {"type": "endEvent", "id": "sp_end"},
+            {"type": "dataStore", "id": "archive_db", "label": "Архив"},
+        ]},
+        {"type": "endEvent", "id": "end", "label": "Готово"},
+        {"type": "dataObject", "id": "request_doc", "label": "Заявка"},
+        {"type": "dataStore", "id": "registry", "label": "Реестр заявок"},
+    ]
+}
+
 failures: list[str] = []
 
 
@@ -371,6 +390,38 @@ async def main() -> None:
                 copy = copy.replace(patched, original)
             check(counts == [1] * len(LAYOUT_PATCH) and copy == package,
                   f"layout patch: copy = package + LAYOUT_PATCH only (patched lines found {counts}, rest equal {copy == package})")
+
+        # 2f. data: store in a simple process. dataStoreReference <id> stays in its scope,
+        #     <dataStore id="<id>_store"> goes to definitions, once per store.
+        res = await client.call_tool("bpmn_render", {"process": DATA_STORE_SIMPLE, "output_path": "data-store-simple"})
+        check(not res.is_error, "data: store in simple process renders: " + (text_of(res)[:400] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(not data["warnings"], f"data: store in simple process has no warnings {data['warnings']}")
+            check(data["elements"].get("dataStoreReference") == 2, f"data: elements counts data store references {data['elements']}")
+            root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
+            parent = {child: el for el in root.iter() for child in el}
+            by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
+            for ident, scope, label in (("registry", "Process_1", "Реестр заявок"), ("archive_db", "archive", "Архив")):
+                ref = by_id.get(ident)
+                check(ref is not None and tag(ref) == "dataStoreReference" and ref.get("name") == label
+                      and ref.get("dataStoreRef") == ident + "_store" and parent[ref].get("id") == scope,
+                      f"data: dataStoreReference {ident} with name and dataStoreRef in {scope}")
+                stores = [el for el in root if tag(el) == "dataStore" and el.get("id") == ident + "_store"]
+                check(len(stores) == 1 and stores[0].get("name") == label,
+                      f"data: dataStore {ident}_store once in definitions ({len(stores)})")
+            check(all(tag(el) != "dataStore" for el in root.iter() if parent.get(el) is not root),
+                  "data: no dataStore outside definitions")
+            out = by_id.get("register_out_registry")
+            check(out is not None and tag(out) == "dataOutputAssociation" and parent[out].get("id") == "register",
+                  "data: dataOutputAssociation register_out_registry inside register")
+            shapes = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNShape"}
+            edges = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNEdge"}
+            links = {"register_in_request_doc", "register_out_registry", "store_copy_out_archive_db"}
+            check({"registry", "archive_db", "request_doc"} <= shapes and links <= edges
+                  and not {"registry_store", "archive_db_store"} & shapes,
+                  f"data: DI for data stores (shapes {sorted(shapes)}, missing edges {sorted(links - edges)})")
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})

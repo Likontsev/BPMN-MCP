@@ -1,7 +1,7 @@
 """Scope-aware helpers for embedded activities and their exception handlers."""
 
 from bpmn_assistant.services.bpmn_process_transformer import BpmnProcessTransformer
-from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DATA_TYPES, data_ids, is_link
+from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DATA_TYPES, data_definition_id, data_ids, is_link
 
 
 def has_activities(process):
@@ -50,7 +50,7 @@ def validate_scope_tree(process):
                 reserve(item['id'])
             elif item['type'] in DATA_TYPES:
                 reserve(item['id'])
-                reserve(f"{item['id']}_object")
+                reserve(data_definition_id(item))
         if sum(node['type'] == 'startEvent' for node in nodes.values()) != 1:
             raise ValueError('Each scope requires exactly one start; boundary paths cannot contain start events.')
         for flow in graph['flows']:
