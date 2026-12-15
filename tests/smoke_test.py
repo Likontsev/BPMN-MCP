@@ -603,6 +603,13 @@ async def main() -> None:
         await expect_data_error("data_outputs on a boundary event",
                                 data_case(guarded([{"type": "endEvent", "id": "fail_end"}], data_outputs=["doc"]), obj("doc")),
                                 "'fail'", "belong on tasks and subprocesses")
+        # A subprocess in a branch is a scope of its own: its top-level data are allowed.
+        inner_scope = {"type": "subProcess", "id": "nested", "label": "nested", "process": [
+            {"type": "startEvent", "id": "nested_start"}, dtask("nested_work", data_outputs=["nested_doc"]),
+            {"type": "endEvent", "id": "nested_end"}, obj("nested_doc")]}
+        res = await client.call_tool("bpmn_render", {"process": data_case(split("exclusiveGateway", [inner_scope])), "output_path": "data-branch-subprocess"})
+        check(not res.is_error and not payload(res)["warnings"],
+              "data: subprocess in a branch keeps its own top-level data object: " + (text_of(res)[:300] if res.is_error else str(payload(res)["warnings"])))
         await expect_data_error("data_inputs to a missing id", data_case(dtask("t", data_inputs=["nope"]), obj("doc")),
                                 "data_inputs of 't'", "'nope'")
         await expect_data_error("data_inputs to a task", data_case(dtask("t", data_inputs=["u"]), dtask("u")),
