@@ -24,6 +24,8 @@ def validate_bpmn(process: list, is_top_level: bool = True) -> None:
     """
     if not isinstance(process, list):
         raise ValueError('Process must be an array.')
+    if is_top_level:
+        _validate_data_placement(process)
     if has_pools(process):
         if not is_top_level or any(element.get('type') not in {'pool', *ARTIFACT_TYPES} for element in process):
             raise ValueError('Use either top-level pools or a plain process; do not mix them. Annotations may accompany pools.')
@@ -72,6 +74,35 @@ def validate_bpmn(process: list, is_top_level: bool = True) -> None:
         validate_details(process)
         from bpmn_assistant.services.activity_support import validate_scope_tree
         validate_scope_tree(process)
+
+
+def _validate_data_placement(items: list, place: str = '') -> None:
+    """Data elements sit at the top level of a scope, data links only on activities.
+
+    Runs before the pydantic models of pools, gateways and boundary events, whose errors
+    would not name the misplaced element; everything else is left to the later checks.
+    """
+    def lists(value):
+        return value if isinstance(value, list) else []
+
+    for item in lists(items):
+        if not isinstance(item, dict):
+            continue
+        if place and item.get('type') in DATA_TYPES:
+            kind = 'data object' if item['type'] == 'dataObject' else 'data store'
+            raise ValueError(f"{kind} '{item.get('id')}' must be at the top level of a process, pool or subprocess, "
+                             f"not inside {place}.")
+        for branch in lists(item.get('branches')):
+            path = branch.get('path') if isinstance(branch, dict) else branch
+            _validate_data_placement(path, f"a branch of gateway '{item.get('id')}'")
+        for boundary in lists(item.get('boundary_events')):
+            if not isinstance(boundary, dict):
+                continue
+            if boundary.get('data_inputs') or boundary.get('data_outputs'):
+                raise ValueError(f"data_inputs and data_outputs belong on tasks and subprocesses, not on '{boundary.get('id')}'.")
+            _validate_data_placement(boundary.get('path'), f"the path of boundary event '{boundary.get('id')}'")
+        if item.get('type') in ('pool', 'subProcess'):
+            _validate_data_placement(item.get('process'))
 
 
 def validate_element(element: dict) -> None:
@@ -349,6 +380,7 @@ def _process_has_end_event(process: list[dict]) -> bool:
 
 def validate_pools(pools: list) -> None:
     """Validate pool contents, lane assignments, and diagram-wide IDs."""
+    _validate_data_placement(pools)
     seen = {'definitions_1', 'Collaboration_1'}
     endpoints = {}
     all_nodes = []

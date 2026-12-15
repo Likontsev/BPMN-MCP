@@ -569,6 +569,41 @@ async def main() -> None:
             check(bad.is_error and "Invalid process JSON" in text_of(bad) and re.search(rf"\b{ident}\b", text_of(bad)) is not None,
                   f"data: {name} -> error naming {ident}: {text_of(bad)[:300]}")
 
+        # 2j. data: validation errors (criterion 4). Each case is a tool error with a readable
+        #     text that names the id, not a crash or a model dump; pools are covered in 2i.
+        def data_case(*items):
+            return {"process": [{"type": "startEvent", "id": "start"}, *items, {"type": "endEvent", "id": "end"}]}
+        def dtask(i, **links): return {"type": "task", "id": i, "label": i, **links}
+        def obj(i): return {"type": "dataObject", "id": i, "label": i}
+        def store(i): return {"type": "dataStore", "id": i, "label": i}
+        def split(kind, path):
+            if kind == "parallelGateway":
+                return {"type": kind, "id": "split", "branches": [path, [dtask("other")]]}
+            return {"type": kind, "id": "split", "label": "split?", "has_join": True,
+                    "branches": [{"condition": "y", "path": path}, {"condition": "n", "path": [dtask("other")]}]}
+        def guarded(path, **boundary):
+            return dtask("guarded", boundary_events=[{"type": "boundaryEvent", "id": "fail",
+                                                      "eventDefinition": "errorEventDefinition", "path": path, **boundary}])
+        async def expect_data_error(name, proc, *fragments):
+            bad = await client.call_tool("bpmn_render", {"process": proc, "output_path": "data-bad"})
+            text = text_of(bad)
+            check(bad.is_error and "Invalid process JSON" in text and all(f in text for f in fragments),
+                  f"data: {name} -> error with {list(fragments)}: {text[:300]}")
+
+        for make, word in ((obj, "data object"), (store, "data store")):
+            for kind in ("exclusiveGateway", "inclusiveGateway", "parallelGateway"):
+                await expect_data_error(f"{word} in a branch of {kind}", data_case(split(kind, [dtask("inner"), make("misplaced")])),
+                                        f"{word} 'misplaced'", "top level", "branch of gateway 'split'")
+            await expect_data_error(f"{word} in a boundary event path",
+                                    data_case(guarded([dtask("inner"), make("misplaced"), {"type": "endEvent", "id": "fail_end"}])),
+                                    f"{word} 'misplaced'", "top level", "boundary event 'fail'")
+        pool = json.loads(json.dumps(DATA_POOL_LANES))
+        pool["process"][0]["process"][2]["branches"][0]["path"].append(obj("misplaced"))
+        await expect_data_error("data object in a branch inside a pool", pool, "data object 'misplaced'", "top level", "branch of gateway 'big'")
+        await expect_data_error("data_outputs on a boundary event",
+                                data_case(guarded([{"type": "endEvent", "id": "fail_end"}], data_outputs=["doc"]), obj("doc")),
+                                "'fail'", "belong on tasks and subprocesses")
+
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
         check(bad.is_error and "Invalid process JSON" in text_of(bad), "invalid process -> tool error: " + text_of(bad)[:200])
