@@ -71,13 +71,13 @@
 **Description:** Связь данных у самого подпроцесса (`data_inputs` / `data_outputs` на узле `subProcess`) роняет раскладку `bpmn-auto-layout` 2.0.0-alpha.2. Исправить пакет копией с одной правкой по решению из `tasks/plan.md` («Патч `bpmn-auto-layout`»).
 
 **Acceptance criteria:**
-- [ ] `layout/vendor/bpmn-auto-layout/index.js` - копия `node_modules/bpmn-auto-layout/dist/index.js` с одной правкой в `findContainingArtifactContainers` (владелец связи не считается контейнером своего артефакта); рядом `LICENSE` (MIT, из пакета) и `PATCH.md` (что, зачем, как обновить); `layout.mjs` импортирует копию. Сначала падающий тест
-- [ ] `bpmn_render` без ошибок и с пустым `warnings` для подпроцесса с `data_inputs` и с `data_outputs` на объект внешней области, раскрытого и свёрнутого (`expanded: false`), с собственным объектом внутри и без; у связей есть `BPMNEdge`, объект стоит вне фигуры подпроцесса
-- [ ] Проверка в `smoke_test.py`: копия отличается от `node_modules/bpmn-auto-layout/dist/index.js` только описанной правкой (сравнение после замены правки или по diff-хэшу), чтобы обновление пакета не потеряло патч молча. Эталоны задачи 1 совпадают
+- [x] `layout/vendor/bpmn-auto-layout/index.js` - копия `node_modules/bpmn-auto-layout/dist/index.js` с одной правкой в `findContainingArtifactContainers` (владелец связи не считается контейнером своего артефакта); рядом `LICENSE` (MIT, из пакета) и `PATCH.md` (что, зачем, как обновить); `layout.mjs` импортирует копию. Сначала падающий тест
+- [x] `bpmn_render` без ошибок и с пустым `warnings` для подпроцесса с `data_inputs` и с `data_outputs` на объект внешней области, раскрытого и свёрнутого (`expanded: false`), с собственным объектом внутри и без; у связей есть `BPMNEdge`, объект стоит вне фигуры подпроцесса
+- [x] Проверка в `smoke_test.py`: копия отличается от `node_modules/bpmn-auto-layout/dist/index.js` только описанной правкой (сравнение после замены правки или по diff-хэшу), чтобы обновление пакета не потеряло патч молча. Эталоны задачи 1 совпадают
 
 **Verification:**
-- [ ] `smoke_test.py` - `RESULT: ALL PASSED`, раздел «data: subprocess links»
-- [ ] Свежий `npm ci --ignore-scripts` в `layout/` (во временной копии или после удаления `node_modules`) - тесты по-прежнему проходят
+- [x] `smoke_test.py` - `RESULT: ALL PASSED`, раздел «data: subprocess links»
+- [x] Свежий `npm ci --ignore-scripts` в `layout/` (во временной копии или после удаления `node_modules`) - тесты по-прежнему проходят
 
 **Dependencies:** Task 3
 
