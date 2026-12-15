@@ -825,6 +825,49 @@ async def main() -> None:
                   "data: data_unsupported.bpmn without the pool renders after import "
                   + (text_of(res)[:300] if res.is_error else str(payload(res)["warnings"])))
 
+        # A small process from another editor, written here and not kept as a fixture: the section 4
+        # loop wants every fixture but data_unsupported to import without warnings.
+        def foreign(body, definitions=""):
+            return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Defs">\n'
+                    f'{body}\n{definitions}\n</bpmn:definitions>\n')
+
+        async def import_foreign(name, xml):
+            path = out_dir / f"foreign-{name}.bpmn"
+            path.write_text(xml, encoding="utf-8")
+            imp = await client.call_tool("bpmn_import", {"path": str(path)})
+            return imp, None if imp.is_error else payload(imp)
+
+        def linear(task_body, data, process_id="P"):
+            return (f'<bpmn:process id="{process_id}">\n'
+                    '<bpmn:startEvent id="s"/><bpmn:sequenceFlow id="f1" sourceRef="s" targetRef="t"/>\n'
+                    f'<bpmn:task id="t" name="Work"><bpmn:property id="pp" name="__targetRef_placeholder"/>{task_body}</bpmn:task>\n'
+                    '<bpmn:sequenceFlow id="f2" sourceRef="t" targetRef="e"/><bpmn:endEvent id="e"/>\n'
+                    f'{data}\n</bpmn:process>')
+
+        # A dataState may sit on the dataObject or dataStore a reference points to, not only on the reference.
+        imp, got = await import_foreign("state-on-definition", foreign(linear(
+            '<bpmn:dataInputAssociation id="in_doc"><bpmn:sourceRef>Ref_doc</bpmn:sourceRef><bpmn:targetRef>pp</bpmn:targetRef></bpmn:dataInputAssociation>'
+            '<bpmn:dataOutputAssociation id="out_db"><bpmn:targetRef>Ref_db</bpmn:targetRef></bpmn:dataOutputAssociation>',
+            '<bpmn:dataObjectReference id="Ref_doc" name="Doc" dataObjectRef="Obj_doc"/>'
+            '<bpmn:dataObject id="Obj_doc"><bpmn:dataState id="State_doc" name="approved"/></bpmn:dataObject>'
+            '<bpmn:dataStoreReference id="Ref_db" name="CRM" dataStoreRef="Store_db"/>'),
+            '<bpmn:dataStore id="Store_db" name="CRM"><bpmn:dataState id="State_db" name="locked"/></bpmn:dataStore>'))
+        def in_order(line, *parts):
+            """Every part is in the line, in this order."""
+            at = [line.find(part) for part in parts]
+            return -1 not in at and at == sorted(at)
+
+        lines = [] if got is None else got["warnings"]
+        check(got is not None and len(lines) == 2
+              and any(in_order(line, "State_doc", "Ref_doc", "Obj_doc", "data states") for line in lines)
+              and any(in_order(line, "State_db", "Ref_db", "Store_db", "data states") for line in lines),
+              f"data: import names a dataState on the dataObject and on the dataStore definition {text_of(imp)[:300] if got is None else lines}")
+        check(got is not None and data_view(got["process"]) == {
+            "data": {"process": [("dataObject", "Ref_doc", "Doc"), ("dataStore", "Ref_db", "CRM")]},
+            "links": {"t": (["Ref_doc"], ["Ref_db"])}},
+              f"data: import keeps the data whose definition has a dataState {got and data_view(got['process'])}")
+
         # 2m. data: bpmn_lint and the drawing rules know data (criterion 6).
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))

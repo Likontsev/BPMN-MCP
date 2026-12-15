@@ -86,12 +86,17 @@ class BpmnJsonGenerator:
             kind = child.tag.split('}')[-1]
             if kind in DATA_REFERENCES:
                 what = 'data object' if kind == 'dataObjectReference' else 'data store'
+                definition_kind, attribute = DATA_REFERENCES[kind]
+                definition = next((element for element in self.root.iter() if element.get('id') == child.get(attribute)
+                                   and element.tag.split('}')[-1] == definition_kind), None)
                 for state in child.findall('{*}dataState'):
                     self.warnings.append(f"Skipped dataState {_described(state)} of {what} {child.get('id')}: "
                                          'data states are not supported.')
-                definition = next((element for element in self.root.iter() if element.get('id') == child.get('dataObjectRef')
-                                   and element.tag.split('}')[-1] == 'dataObject'), None)
-                if definition is not None and definition.get('isCollection') in ('true', '1'):
+                # the metamodel lets the state sit on the dataObject or dataStore the reference points to
+                for state in definition.findall('{*}dataState') if definition is not None else []:
+                    self.warnings.append(f"Skipped dataState {_described(state)} of {what} {child.get('id')} "
+                                         f"({definition_kind} {definition.get('id')}): data states are not supported.")
+                if kind == 'dataObjectReference' and definition is not None and definition.get('isCollection') in ('true', '1'):
                     self.warnings.append(f"Skipped the collection marker of data object {child.get('id')} "
                                          f"(dataObject {definition.get('id')}): collections are not supported.")
             elif kind == 'ioSpecification':
