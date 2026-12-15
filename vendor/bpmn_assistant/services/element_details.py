@@ -120,6 +120,48 @@ def data_ids(node):
         f"{node['id']}_out_{o}" for o in outputs]
 
 
+DATA_REFERENCES = {'dataObjectReference': ('dataObject', 'dataObjectRef'),
+                   'dataStoreReference': ('dataStore', 'dataStoreRef')}
+# XML that the data of a scope and the data links of an activity bring into a process or subprocess
+DATA_XML_TAGS = {'dataObjectReference', 'dataObject', 'dataStoreReference'}
+DATA_LINK_TAGS = {'property', 'dataInputAssociation', 'dataOutputAssociation'}
+
+
+def read_data_objects(scope, root):
+    """Data references of a scope in file order; the label is the reference's name, else its definition's."""
+    data = []
+    for child in scope:
+        kind = child.tag.split('}')[-1]
+        if kind not in DATA_REFERENCES:
+            continue
+        item_type, attribute = DATA_REFERENCES[kind]
+        label = child.get('name')
+        if not label:
+            definition = next((element for element in root.iter() if element.get('id') == child.get(attribute)
+                               and element.tag.split('}')[-1] == item_type), None)
+            label = definition.get('name') if definition is not None else None
+        data.append({'type': item_type, 'id': child.get('id'), 'label': label or ''})
+    return data
+
+
+def read_data_links(element, node, scope_data):
+    """data_inputs / data_outputs of an activity, in file order, limited to data of its own scope."""
+    links = {'data_inputs': [], 'data_outputs': []}
+    for child in element:
+        kind = child.tag.split('}')[-1]
+        field, end = {'dataInputAssociation': ('data_inputs', 'sourceRef'),
+                      'dataOutputAssociation': ('data_outputs', 'targetRef')}.get(kind, (None, None))
+        if field is None:
+            continue
+        for reference in child.findall(f'{{*}}{end}'):
+            identifier = (reference.text or '').strip()
+            if identifier in scope_data and identifier not in links[field]:
+                links[field].append(identifier)
+    for field, identifiers in links.items():
+        if identifiers:
+            node[field] = identifiers
+
+
 def read_artifacts(process):
     artifacts = []
     for child in process:

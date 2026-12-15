@@ -348,7 +348,8 @@ def bpmn_import(path: str) -> dict[str, Any]:
         except Exception as exc:
             raise ToolError(f"Cannot convert this BPMN to JSON: {type(exc).__name__}: {exc}") from exc
         source = "converted from BPMN XML"
-    return {"path": str(file), "source": source, "process": elements}
+    # what the import could not express; always present, empty when nothing was skipped
+    return {"path": str(file), "source": source, "process": elements, "warnings": []}
 
 
 if __name__ == "__main__":

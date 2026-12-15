@@ -5,7 +5,10 @@ from typing import Any, Callable, Optional
 from bpmn_assistant.core.enums import BPMNElementType
 from bpmn_assistant.services.bpmn_process_transformer import BpmnProcessTransformer
 from bpmn_assistant.services.validate_bpmn import validate_bpmn, validate_pools
-from bpmn_assistant.services.element_details import ARTIFACT_TYPES, is_link, read_artifacts, read_details
+from bpmn_assistant.services.element_details import (
+    ARTIFACT_TYPES, DATA_LINK_TAGS, DATA_REFERENCES, DATA_XML_TAGS, is_link, read_artifacts, read_data_links,
+    read_data_objects, read_details,
+)
 
 
 class BpmnJsonGenerator:
@@ -67,6 +70,8 @@ class BpmnJsonGenerator:
                 'Part of the process is not reachable from the start event or has an unsupported structure: '
                 + ', '.join(missing)
             )
+        # data references are flow elements: the file has them before the artifacts
+        self.process.extend(read_data_objects(process_element, self.root))
         self.process.extend(read_artifacts(process_element))
         validate_bpmn(self.process)
         return self.process
@@ -121,8 +126,10 @@ class BpmnJsonGenerator:
                 missing = sorted(set(generator.elements) - emitted)
                 if missing:
                     raise ValueError('The pool contains disconnected or unsupported process structure: ' + ', '.join(missing))
+                pool['process'].extend(read_data_objects(process_element, self.root))
                 pool['process'].extend(read_artifacts(process_element))
-                allowed = {element.value for element in BPMNElementType} | ARTIFACT_TYPES | {'sequenceFlow', 'laneSet', 'documentation'}
+                allowed = {element.value for element in BPMNElementType} | ARTIFACT_TYPES | DATA_XML_TAGS | {
+                    'sequenceFlow', 'laneSet', 'documentation'}
                 if any(child.tag.split('}')[-1] not in allowed for child in process_element):
                     raise ValueError('The pool contains unsupported BPMN elements.')
             pools.append(pool)
@@ -205,7 +212,9 @@ class BpmnJsonGenerator:
     def _read_subprocess(self, element):
         if element.get('triggeredByEvent') in ('true', '1'):
             raise ValueError('Event subprocesses are not supported; use an ordinary embedded subprocess.')
-        allowed = {kind.value for kind in BPMNElementType} | ARTIFACT_TYPES | {'sequenceFlow', 'documentation', 'incoming', 'outgoing'}
+        # DATA_LINK_TAGS: the subprocess's own links to data of the outer scope
+        allowed = {kind.value for kind in BPMNElementType} | ARTIFACT_TYPES | DATA_XML_TAGS | DATA_LINK_TAGS | {
+            'sequenceFlow', 'documentation', 'incoming', 'outgoing'}
         if any(child.tag.split('}')[-1] not in allowed for child in element):
             raise ValueError('Unsupported embedded subprocess content (including nested lanes or loop markers).')
         generator = BpmnJsonGenerator()
@@ -215,6 +224,7 @@ class BpmnJsonGenerator:
         if sum(node['type'] == 'startEvent' for node in generator.elements.values()) != 1:
             raise ValueError('Embedded subprocesses require exactly one start event.')
         generator._build_process_structure()
+        generator.process.extend(read_data_objects(element, self.root))
         generator.process.extend(read_artifacts(element))
         graph = BpmnProcessTransformer().transform(generator.process)
         if {node['id'] for node in graph['elements']} != set(generator.elements) or {
@@ -701,6 +711,7 @@ class BpmnJsonGenerator:
             BPMNElementType.INTERMEDIATE_THROW_EVENT.value,
             BPMNElementType.INTERMEDIATE_CATCH_EVENT.value,
         }
+        scope_data = {child.get('id') for child in process if child.tag.split('}')[-1] in DATA_REFERENCES}
 
         for elem in process:
             tag = elem.tag.split("}")[-1]  # Remove namespace
@@ -725,6 +736,8 @@ class BpmnJsonGenerator:
                         self.elements[elem_id]["default_flow"] = default_flow
 
                 read_details(elem, self.elements[elem_id], self.root)
+                if tag == 'subProcess' or tag.lower().endswith('task'):
+                    read_data_links(elem, self.elements[elem_id], scope_data)
                 if tag == 'subProcess':
                     self.elements[elem_id]['label'] = elem.get('name', '')
                     self.elements[elem_id]['process'] = self._read_subprocess(elem)

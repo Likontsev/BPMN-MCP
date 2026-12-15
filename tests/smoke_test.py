@@ -346,12 +346,16 @@ async def main() -> None:
             again = await client.call_tool("bpmn_render", {"process": imp["process"], "output_path": "advanced-roundtrip"})
             check(not again.is_error and payload(again)["elements"] == data["elements"], "advanced: .bpmn round trip keeps element counts")
 
+        # Rendered data scenarios (name, process JSON, bpmn_render result) for the round trip in 2k.
+        data_renders = []
+
         # 2c. data: simple process. Data objects at the top of their scope, task links as
         #     data_inputs / data_outputs; XML in the bpmn-js style with ids from tasks/plan.md.
         res = await client.call_tool("bpmn_render", {"process": DATA_SIMPLE, "output_path": "data-simple"})
         check(not res.is_error, "data: simple process renders: " + (text_of(res)[:400] if res.is_error else "ok"))
         if not res.is_error:
             data = payload(res)
+            data_renders.append(("simple process", DATA_SIMPLE, data))
             print("   ", json.dumps(data, ensure_ascii=False))
             check(not data["warnings"], f"data: simple process has no warnings {data['warnings']}")
             counts = data["elements"]
@@ -420,6 +424,7 @@ async def main() -> None:
                 if res.is_error:
                     continue
                 data = payload(res)
+                data_renders.append((name, proc, data))
                 check(not data["warnings"], f"data: subprocess links {name} has no warnings {data['warnings']}")
                 root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
                 planes = [{s.get("bpmnElement"): next(b for b in s if tag(b) == "Bounds") for s in plane if tag(s) == "BPMNShape"}
@@ -452,6 +457,7 @@ async def main() -> None:
         check(not res.is_error, "data: store in simple process renders: " + (text_of(res)[:400] if res.is_error else "ok"))
         if not res.is_error:
             data = payload(res)
+            data_renders.append(("store in simple process", DATA_STORE_SIMPLE, data))
             print("   ", json.dumps(data, ensure_ascii=False))
             check(not data["warnings"], f"data: store in simple process has no warnings {data['warnings']}")
             check(data["elements"].get("dataStoreReference") == 2, f"data: elements counts data store references {data['elements']}")
@@ -484,6 +490,7 @@ async def main() -> None:
         check(not res.is_error, "data: pool with lanes renders: " + (text_of(res)[:400] if res.is_error else "ok"))
         if not res.is_error:
             data = payload(res)
+            data_renders.append(("pool with lanes", DATA_POOL_LANES, data))
             print("   ", json.dumps(data, ensure_ascii=False))
             check(not data["warnings"], f"data: pool with lanes has no warnings {data['warnings']}")
             counts = data["elements"]
@@ -524,6 +531,7 @@ async def main() -> None:
         check(not res.is_error, "data: two pools render: " + (text_of(res)[:400] if res.is_error else "ok"))
         if not res.is_error:
             data = payload(res)
+            data_renders.append(("two pools", DATA_TWO_POOLS, data))
             print("   ", json.dumps(data, ensure_ascii=False))
             check(not data["warnings"], f"data: two pools have no warnings {data['warnings']}")
             check((data["elements"].get("dataObjectReference"), data["elements"].get("dataStoreReference")) == (2, 2),
@@ -657,6 +665,49 @@ async def main() -> None:
                                 "t_out_doc", "derived from the data links of 't'")
         await expect_data_error("data takes the derived placeholder id", data_case(dtask("t", data_inputs=["doc"]), obj("doc"), obj("t_data_target")),
                                 "t_data_target", "derived from the data links of 't'")
+
+        # 2k. data: round trip (criterion 2). The sidecar .json comes back unchanged; the .bpmn
+        #     gives the same data objects, data stores, labels and data links in every scope,
+        #     and rendering it again gives the same element counts. warnings is always there.
+        def data_view(items, scope="process", view=None):
+            """Data of each scope in order, and data links of each activity, wherever they sit."""
+            view = view if view is not None else {"data": {}, "links": {}}
+            for item in items if isinstance(items, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") in ("dataObject", "dataStore"):
+                    view["data"].setdefault(scope, []).append((item["type"], item["id"], item.get("label")))
+                if item.get("data_inputs") or item.get("data_outputs"):
+                    view["links"][item["id"]] = (item.get("data_inputs") or [], item.get("data_outputs") or [])
+                inner = item["id"] if item.get("type") in ("pool", "subProcess") else scope
+                data_view(item.get("process"), inner, view)
+                for branch in item.get("branches") or []:
+                    data_view(branch.get("path") if isinstance(branch, dict) else branch, scope, view)
+                for boundary in item.get("boundary_events") or []:
+                    data_view(boundary.get("path"), scope, view)
+            return view
+
+        check(len(data_renders) == 8, f"data: round trip covers 8 rendered data scenarios ({len(data_renders)})")
+        for name, proc, data in data_renders:
+            imp = await client.call_tool("bpmn_import", {"path": data["json"]})
+            got = None if imp.is_error else payload(imp)
+            check(got is not None and got["process"] == proc["process"] and got.get("warnings") == []
+                  and set(got) == {"path", "source", "process", "warnings"},
+                  f"data: round trip {name}: .json import is exact, warnings empty "
+                  + (text_of(imp)[:300] if imp.is_error else str({k: v for k, v in got.items() if k != "process"})))
+            imp = await client.call_tool("bpmn_import", {"path": data["bpmn"]})
+            check(not imp.is_error, f"data: round trip {name}: .bpmn imports" + (": " + text_of(imp)[:300] if imp.is_error else ""))
+            if imp.is_error:
+                continue
+            got = payload(imp)
+            check(got.get("warnings") == [] and set(got) == {"path", "source", "process", "warnings"},
+                  f"data: round trip {name}: .bpmn import has empty warnings {got.get('warnings')} and keys {sorted(got)}")
+            want_view, got_view = data_view(proc["process"]), data_view(got["process"])
+            check(got_view == want_view, f"data: round trip {name}: .bpmn gives the same data and links {got_view} != {want_view}")
+            again = await client.call_tool("bpmn_render", {"process": got["process"], "output_path": f"roundtrip/{name}"})
+            check(not again.is_error and payload(again)["elements"] == data["elements"],
+                  f"data: round trip {name}: re-render keeps element counts "
+                  + (text_of(again)[:300] if again.is_error else f"{payload(again)['elements']} vs {data['elements']}"))
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
