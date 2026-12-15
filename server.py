@@ -333,10 +333,12 @@ def bpmn_import(path: str) -> dict[str, Any]:
           the next bpmn_render lays the diagram out again.
     Returns path, source, process and warnings. warnings is always present: a list of
     one line per thing the .bpmn has but the format cannot express, naming it by id and
-    saying why it was skipped. Today these are data only: data states and the collection
-    marker (the data object itself is kept), process-level dataInput/dataOutput, data
-    links of events, data links to data of another scope, and associations of text
-    annotations to data. The rest of the process is imported. Show the warnings to the
+    saying why it was skipped. Today these are data only: data states (on a reference or
+    on its dataObject/dataStore) and the collection marker (the data object itself is
+    kept), process-level dataInput/dataOutput, data links of events, data links without
+    a data end or to data of another scope, the transformation/assignment of a data link
+    (the link is kept), and associations of text annotations to data. Names from the file
+    are quoted and cut to 80 characters. The rest of the process is imported. Show the warnings to the
     user before rendering the result again. For a .json file warnings is always empty.
     """
     file = Path(os.path.expandvars(os.path.expanduser(path.strip())))
