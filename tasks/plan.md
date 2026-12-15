@@ -66,7 +66,7 @@ flowchart LR
 
 ### Phase 4: Доводка
 - [x] Task 8: Линтер, раскладка и HTML-просмотр
-- [ ] Task 9: Описание формата и README
+- [x] Task 9: Описание формата и README
 
 ### Checkpoint: Complete
 - [ ] Все 7 критериев спецификации выполнены, Definition of Done выполнен

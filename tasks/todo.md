@@ -192,12 +192,12 @@
 **Description:** `bpmn_format_guide` и README описывают данные (критерий 7), чтобы Claude писал JSON с данными без подсказок.
 
 **Acceptance criteria:**
-- [ ] В `bpmn_format_guide` есть раздел о данных с примером JSON: где стоят `dataObject` / `dataStore`, поля `data_inputs` / `data_outputs`, что не поддерживается
-- [ ] README: «Ограничения» и «Отличия от bpmn-assistant» описывают данные и поле `warnings` у `bpmn_import`; docstring `bpmn_import` обновлён
-- [ ] Пример JSON из гайда рисуется `bpmn_render` без ошибок (проверка в `smoke_test.py`)
+- [x] В `bpmn_format_guide` есть раздел о данных с примером JSON: где стоят `dataObject` / `dataStore`, поля `data_inputs` / `data_outputs`, что не поддерживается
+- [x] README: «Ограничения» и «Отличия от bpmn-assistant» описывают данные и поле `warnings` у `bpmn_import`; docstring `bpmn_import` обновлён
+- [x] Пример JSON из гайда рисуется `bpmn_render` без ошибок (проверка в `smoke_test.py`)
 
 **Verification:**
-- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+- [x] `smoke_test.py` - `RESULT: ALL PASSED`
 
 **Dependencies:** Task 8
 
