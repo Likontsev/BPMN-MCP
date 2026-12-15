@@ -285,6 +285,24 @@ async def main() -> None:
         check("exclusiveGateway" in guide and "Pools and lanes" in guide, f"guide has format ({len(guide)} chars)")
         check(len(guide_ex) > len(guide) + 5000, f"guide with examples is longer ({len(guide_ex)} chars)")
 
+        # 0. The data example of the guide itself (not a copy) renders cleanly, so the two cannot drift apart.
+        section = guide.split("## Data objects and data stores", 1)
+        found = re.search(r"```json\n(.*?)\n```", section[1], re.S) if len(section) == 2 else None
+        check(found is not None, "guide: the data section has a ```json example")
+        if found is not None:
+            example = json.loads(found.group(1))
+            items = json.dumps(example)
+            check(all(f'"{word}"' in items for word in ("dataObject", "dataStore", "data_inputs", "data_outputs")),
+                  "guide: the data example shows dataObject, dataStore, data_inputs and data_outputs")
+            res = await client.call_tool("bpmn_render", {"process": example, "output_path": "guide-data-example"})
+            check(not res.is_error and not payload(res)["warnings"],
+                  "guide: the data example renders without errors or warnings: "
+                  + (text_of(res)[:300] if res.is_error else str(payload(res)["warnings"] or "ok")))
+            if not res.is_error:
+                counts = payload(res)["elements"]
+                check(counts.get("dataObjectReference", 0) >= 1 and counts.get("dataStoreReference", 0) >= 1,
+                      f"guide: the data example draws a data object and a data store {counts}")
+
         # 1. Russian process with lanes, gateway and annotation.
         res = await client.call_tool("bpmn_render", {"process": PURCHASE_RU, "output_path": "закупка", "title": "Заявка на закупку"})
         check(not res.is_error, "render purchase (ru, lanes, annotation): " + (text_of(res)[:300] if res.is_error else "ok"))

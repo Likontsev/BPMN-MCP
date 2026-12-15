@@ -54,7 +54,9 @@ Signal events broadcast/receive signals. Error end events throw an error; escala
 events raise an escalation; terminate end events stop all activity in their pool.
 Compensation throw/end events trigger compensation, optionally for activity_ref
 (a task ID in the same pool), with optional wait_for_completion (boolean).
-Boundary events, compensation handlers, and subprocesses are not supported.
+Compensation handlers (compensation boundary events and activities marked for
+compensation) are not supported. Timer and error boundary events and embedded
+subprocesses are supported: see "Embedded subprocesses and boundary handlers" above.
 
 Signal, error, escalation, and message events may specify event_reference:
 {"id": "signal_ready", "name": "Ready"}. Reuse identical references for matching
@@ -92,6 +94,60 @@ direction can be None (default, undirected), One, or Both. Never use sequence fl
 or message flows to connect annotations. Preserve text and associations when editing.
 Use replace_process for edits involving annotations, event details, or loop markers;
 return the entire updated diagram and remove associations when deleting endpoints.
+
+## Data objects and data stores
+
+Use a "dataObject" for a document or record the process reads or produces (a form,
+a contract, an invoice) and a "dataStore" for a place where data persists between
+runs (a CRM, a database, a register). Each one has exactly three fields: type, id and
+label. label is required; lane_id and other fields are rejected.
+
+Where they go: at the top level of their scope, beside the flow nodes, like text
+annotations. A scope is the plain process array, the "process" of a pool, or the
+"process" of a subprocess. Never put data inside gateway branches or boundary paths.
+In a diagram with pools, put data inside the pool's "process", not beside the pools.
+
+Tasks (all eight task types) and subprocesses link to data with two optional fields:
+- "data_inputs": ids of the data the activity reads;
+- "data_outputs": ids of the data the activity writes.
+A task inside a gateway branch may have these fields too: only the data elements
+themselves must stay at the top level. Every id must name a dataObject or dataStore
+of the SAME scope: a task in a pool links only to data of that pool; a task inside
+a subprocess links only to data in that subprocess's "process"; the subprocess
+itself links to data of the scope it sits in.
+
+Example:
+```json
+{"process": [
+  {"type": "startEvent", "id": "start", "label": "Refund requested"},
+  {"type": "userTask", "id": "review_request", "label": "Review refund request",
+   "data_inputs": ["refund_form"], "data_outputs": ["crm"]},
+  {"type": "exclusiveGateway", "id": "approved", "label": "Approved?", "has_join": false,
+   "branches": [
+     {"condition": "Yes", "path": [
+       {"type": "serviceTask", "id": "pay_refund", "label": "Pay refund", "data_inputs": ["crm"]},
+       {"type": "endEvent", "id": "refunded", "label": "Refund paid"}]},
+     {"condition": "No", "path": [
+       {"type": "endEvent", "id": "rejected", "label": "Refund rejected"}]}]},
+  {"type": "dataObject", "id": "refund_form", "label": "Refund form"},
+  {"type": "dataStore", "id": "crm", "label": "CRM"}
+]}
+```
+
+The XML gets hidden elements with derived ids: "<id>_object" for a data object,
+"<id>_store" for a data store, and "<task>_data_target", "<task>_in_<id>",
+"<task>_out_<id>" for the links of a task or subprocess. Do not use these ids
+for your own elements: a clash is a validation error.
+
+Not supported (the JSON is rejected, or bpmn_import skips it and lists it in its
+"warnings"):
+- data links on events, boundary events or gateways;
+- text annotations or associations attached to a data object or data store;
+- data states (dataState), collections (isCollection) and process-level
+  dataInput/dataOutput;
+- links to data of another pool or subprocess.
+Preserve data elements and data_inputs/data_outputs when editing; remove the ids
+from these fields when you delete a data element.
 
 ## Gateways
 
