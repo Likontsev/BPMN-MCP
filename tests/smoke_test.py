@@ -920,6 +920,27 @@ async def main() -> None:
               and any(in_order(line, "out_store", "Store_db", "data store definition, not a data store reference") for line in lines),
               f"data: import says a link points at a dataObject or dataStore definition {text_of(imp)[:300] if got is None else lines}")
 
+        # Some editors list data references in lane/flowNodeRef. Data need no lane, so such a ref is
+        # ignored and nothing is lost; a ref to an element that is not there still fails.
+        pool_text = (FIXTURES / "data_pool_lanes.bpmn").read_text(encoding="utf-8")
+        in_lanes = pool_text.replace("<bpmn:flowNodeRef>Activity_1t5g8hc</bpmn:flowNodeRef>",
+                                     "<bpmn:flowNodeRef>Activity_1t5g8hc</bpmn:flowNodeRef>"
+                                     "<bpmn:flowNodeRef>DataStoreReference_1s9d4kw</bpmn:flowNodeRef>"
+                                     "<bpmn:flowNodeRef>DataObjectReference_1w3e6ry</bpmn:flowNodeRef>")
+        imp, got = await import_foreign("data-in-lanes", in_lanes)
+        check(in_lanes.count("<bpmn:flowNodeRef>Data") == 2 and got is not None and got["warnings"] == []
+              and data_view(got["process"])["data"] == {
+                  "Participant_0d7x3kp": [("dataObject", "DataObjectReference_0a7f2tb", "Order"),
+                                          ("dataStore", "DataStoreReference_1s9d4kw", "Stock DB"),
+                                          ("dataObject", "DataObjectReference_1w3e6ry", "Pick list")]},
+              "data: a pool whose lanes list data in flowNodeRef imports with its data and no warnings "
+              + (text_of(imp)[:300] if got is None else str((got["warnings"], data_view(got["process"])))))
+        imp, got = await import_foreign("missing-in-lane", pool_text.replace(
+            "<bpmn:flowNodeRef>Activity_1t5g8hc</bpmn:flowNodeRef>",
+            "<bpmn:flowNodeRef>Activity_1t5g8hc</bpmn:flowNodeRef><bpmn:flowNodeRef>Nowhere_1</bpmn:flowNodeRef>"))
+        check(imp.is_error and "Lane refers to a missing or unsupported flow node" in text_of(imp),
+              f"data: a lane ref to a missing element still fails the import {text_of(imp)[:300]}")
+
         # 2m. data: bpmn_lint and the drawing rules know data (criterion 6).
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))

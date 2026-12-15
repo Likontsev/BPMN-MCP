@@ -188,12 +188,17 @@ class BpmnJsonGenerator:
                 generator.root = self.root
                 generator.warnings = self.warnings
                 generator.preserve_pool_metadata = True
+                # some editors list data in lane/flowNodeRef; data have no lane in the format, so
+                # such a ref is ignored and the data are read with the pool as usual
+                pool_data = {child.get('id') for child in process_element if child.tag.split('}')[-1] in DATA_XML_TAGS}
                 for lane in process_element.findall('./b:laneSet/b:lane', ns):
                     if lane.find('b:childLaneSet', ns) is not None:
                         raise ValueError('Nested lanes are not supported yet; use flat lanes.')
                     pool['lanes'].append({'id': lane.get('id'), 'label': lane.get('name', '')})
                     for reference in lane.findall('b:flowNodeRef', ns):
                         node_id = (reference.text or '').strip()
+                        if node_id in pool_data:
+                            continue
                         if node_id in generator.node_lanes:
                             raise ValueError(f'Element belongs to multiple lanes: {node_id}')
                         generator.node_lanes[node_id] = lane.get('id')
