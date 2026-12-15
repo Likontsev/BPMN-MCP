@@ -90,12 +90,12 @@
 **Description:** Формат принимает `{"type": "dataStore", "id", "label"}`; XML получает `dataStoreReference` в процессе и `dataStore` в `definitions`. Данные работают в `process` пула с дорожками. Это закрывает критерий 1 спецификации целиком.
 
 **Acceptance criteria:**
-- [ ] Сценарий критерия 1: пул с дорожками, один `dataObject`, один `dataStore`, задача в ветке развилки читает объект и пишет в хранилище - ответ без ошибок, `warnings` пуст, `dataStore` лежит в `definitions` ровно один раз, `dataStoreReference` в процессе пула, у видимых элементов есть DI
-- [ ] Два пула, у каждого свои данные: XML верный, id не конфликтуют
-- [ ] Эталоны задачи 1 совпадают
+- [x] Сценарий критерия 1: пул с дорожками, один `dataObject`, один `dataStore`, задача в ветке развилки читает объект и пишет в хранилище - ответ без ошибок, `warnings` пуст, `dataStore` лежит в `definitions` ровно один раз, `dataStoreReference` в процессе пула, у видимых элементов есть DI
+- [x] Два пула, у каждого свои данные: XML верный, id не конфликтуют
+- [x] Эталоны задачи 1 совпадают
 
 **Verification:**
-- [ ] `smoke_test.py` - `RESULT: ALL PASSED`, новый раздел «data: pool with lanes»
+- [x] `smoke_test.py` - `RESULT: ALL PASSED`, новый раздел «data: pool with lanes»
 
 **Dependencies:** Task 3
 
