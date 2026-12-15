@@ -1,0 +1,192 @@
+# Tasks: объекты и хранилища данных (bpmn-data)
+
+Спецификация: `spec/SPEC-bpmn-data.md`. План и решения: `tasks/plan.md`. Задачи строго по очереди, по одной на запуск `sdd:sdd-implementer`.
+
+Общая проверка для каждой задачи: `.venv\Scripts\python.exe tests\smoke_test.py` заканчивается `RESULT: ALL PASSED`, все прежние проверки на месте, плюс Definition of Done (Correctness, Quality).
+
+## Task 1: Окружение клона и эталонные `.bpmn` до изменений
+
+**Description:** Поставить окружение в клоне по README (`.venv`, `pip install -r requirements.txt`, `npm ci --ignore-scripts` в `layout/`) и зафиксировать, как сервер рисует схемы без данных до любых правок. Эталоны нужны для критерия 5 «JSON без данных даёт тот же `.bpmn`».
+
+**Acceptance criteria:**
+- [ ] `smoke_test.py` на нетронутом коде (`974192b` и раньше по коду - `ace9294`) даёт `RESULT: ALL PASSED`
+- [ ] Два прогона дают побайтно одинаковые `.bpmn` для `PURCHASE_RU`, `TWO_POOLS`, `ADVANCED`; если нет - сравнение по нормализованному XML, и способ нормализации записан в `tasks/plan.md`
+- [ ] Эталоны лежат в `tests/golden/*.bpmn`, а `smoke_test.py` сравнивает с ними свежую отрисовку этих трёх процессов
+
+**Verification:**
+- [ ] `.venv\Scripts\python.exe tests\smoke_test.py` - `RESULT: ALL PASSED`
+- [ ] Ручная порча одного эталона даёт падение новой проверки (затем вернуть)
+
+**Dependencies:** None
+
+**Files likely touched:** `tests/smoke_test.py`, `tests/golden/*.bpmn` (новые); `.venv` и `layout/node_modules` не коммитятся
+
+**Estimated scope:** S
+
+## Task 2: Прототип раскладки данных на конвейере сервера
+
+**Description:** До правок формата проверить, что `bpmn-auto-layout` 2.0.0-alpha.2 и доводка сервера справляются с данными. Вручную собрать XML в стиле bpmn-js и прогнать через тот же путь, что `bpmn_render`: `_layout` по исходному XML и по `order_branches`, `reduce_crossings`, выбор варианта, затем `_missing_di` и `bpmn_lint`.
+
+**Acceptance criteria:**
+- [ ] Прогнаны два XML: (а) простой процесс, где задача в ветке развилки читает `dataObjectReference` и пишет в `dataStoreReference`, плюс раскрытый подпроцесс с собственным объектом данных; (б) пул с двумя дорожками, развилкой, объектом и хранилищем. В обоих есть `property name="__targetRef_placeholder"`, `dataInputAssociation`, `dataOutputAssociation`, `<dataObject>`, `<dataStore>` в `definitions`
+- [ ] Для каждого XML записано: упал ли конвейер; есть ли `BPMNShape` у каждого `dataObjectReference` / `dataStoreReference` и `BPMNEdge` у каждой связи; что выдал `bpmn_lint`; где хранилище встало относительно пула
+- [ ] Итог в `tasks/plan.md`, раздел «Результат прототипа»: команды, вывод, решение «идём дальше» или «стоп»
+
+**Verification:**
+- [ ] Скрипт прототипа и XML лежат во временной папке сессии, в репозиторий не коммитятся; в план попадают команды и выводы
+- [ ] Открыть результат (б) в HTML-просмотре сервера и посмотреть, что данные видны и стоят рядом с задачей
+
+**Dependencies:** Task 1
+
+**Files likely touched:** `tasks/plan.md`
+
+**Estimated scope:** S
+
+## Checkpoint: Прототип
+
+- [ ] Прототип пройден: данные размещены, конвейер не упал - идём к задаче 3
+- [ ] Прототип не пройден - **стоп**, показать пользователю вывод и спросить по Open Question 1 спецификации (другая версия пакета, своя раскладка в Python или отложить модуль)
+
+## Task 3: `dataObject` и связи задач в простом процессе и подпроцессе
+
+**Description:** Формат принимает `{"type": "dataObject", "id", "label"}` на верхнем уровне области и поля задачи `data_inputs` / `data_outputs`; XML получает `dataObjectReference` + `dataObject`, связи внутри задачи и DI. Это первый сквозной срез отрисовки.
+
+**Acceptance criteria:**
+- [ ] `bpmn_render` простого процесса, где задача внутри ветки развилки читает один объект и пишет в другой, и раскрытого подпроцесса со своим объектом: без ошибок, `warnings` пуст, в `.bpmn` есть `dataObjectReference`, `dataObject`, `property name="__targetRef_placeholder"`, `dataInputAssociation`, `dataOutputAssociation` внутри задачи с id по схеме из плана, у видимых элементов есть DI
+- [ ] `elements` в ответе считает `dataObjectReference`, `dataInputAssociation`, `dataOutputAssociation`
+- [ ] Эталоны задачи 1 совпадают: схемы без данных не изменились
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`, новый раздел «data: simple process» среди проверок
+- [ ] Сначала написан падающий тест, потом код
+
+**Dependencies:** Checkpoint «Прототип» пройден
+
+**Files likely touched:** `vendor/bpmn_assistant/core/schemas.py`, `vendor/bpmn_assistant/services/element_details.py`, `vendor/bpmn_assistant/services/bpmn_process_transformer.py`, `vendor/bpmn_assistant/services/bpmn_xml_generator.py`, `vendor/bpmn_assistant/services/validate_bpmn.py`, `server.py` (`DRAWABLE`), `tests/smoke_test.py`
+
+**Estimated scope:** L по числу файлов, но правки точечные: тип в схеме, пропуск в трансформере, запись в генераторе, допуск в проверке, тип в `DRAWABLE`. Разрезать дальше нельзя без нерабочего промежуточного состояния, где данные молча пропадают из XML
+
+## Task 4: `dataStore`, пулы и дорожки
+
+**Description:** Формат принимает `{"type": "dataStore", "id", "label"}`; XML получает `dataStoreReference` в процессе и `dataStore` в `definitions`. Данные работают в `process` пула с дорожками. Это закрывает критерий 1 спецификации целиком.
+
+**Acceptance criteria:**
+- [ ] Сценарий критерия 1: пул с дорожками, один `dataObject`, один `dataStore`, задача в ветке развилки читает объект и пишет в хранилище - ответ без ошибок, `warnings` пуст, `dataStore` лежит в `definitions` ровно один раз, `dataStoreReference` в процессе пула, у видимых элементов есть DI
+- [ ] Два пула, у каждого свои данные: XML верный, id не конфликтуют
+- [ ] Эталоны задачи 1 совпадают
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`, новый раздел «data: pool with lanes»
+
+**Dependencies:** Task 3
+
+**Files likely touched:** `vendor/bpmn_assistant/services/element_details.py`, `vendor/bpmn_assistant/services/bpmn_xml_generator.py`, `vendor/bpmn_assistant/services/validate_bpmn.py` (`validate_pools`), `server.py` (`DRAWABLE`), `tests/smoke_test.py`
+
+**Estimated scope:** M
+
+## Task 5: Ошибки проверки данных
+
+**Description:** Неверные данные возвращаются понятным текстом ошибки, а не падением и не молчаливой потерей (критерий 4). Ассоциация аннотации с объектом данных разрешена.
+
+**Acceptance criteria:**
+- [ ] Каждый случай даёт `ToolError` с текстом, где назван id: ссылка `data_inputs` на несуществующий id; `dataObject` внутри ветки; `data_outputs` у события; повтор id (в том числе совпадение с производным id вроде `<id>_object`); ссылка на данные другого пула; ссылка `data_inputs` на задачу, а не на данные
+- [ ] `textAnnotation` с `association` к `dataObject` рисуется без ошибок
+- [ ] Эталоны задачи 1 совпадают
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`, по проверке на каждый случай
+
+**Dependencies:** Task 4
+
+**Files likely touched:** `vendor/bpmn_assistant/services/validate_bpmn.py`, `vendor/bpmn_assistant/services/activity_support.py`, `tests/smoke_test.py`
+
+**Estimated scope:** S
+
+## Checkpoint: Отрисовка
+
+- [ ] Критерии спецификации 1, 4, 5 выполнены
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+
+## Task 6: Круговой импорт своих `.json` и `.bpmn`
+
+**Description:** `bpmn_import` читает обратно то, что нарисовал сервер: из `.json` без изменений, из `.bpmn` - объекты, хранилища и поля `data_inputs` / `data_outputs` в простом процессе, в пуле и в раскрытом подпроцессе (критерий 2). У ответа появляется поле `warnings` (пустой список).
+
+**Acceptance criteria:**
+- [ ] Для схем из задач 3 и 4: `bpmn_import` `.json` возвращает тот же JSON (`==`); `bpmn_import` `.bpmn` возвращает те же объекты, хранилища, `label` и поля связей; повторный `bpmn_render` даёт те же `elements`
+- [ ] Импорт `.bpmn` с данными в пуле и в подпроцессе больше не падает с «unsupported»
+- [ ] В ответе `bpmn_import` всегда есть `warnings`; для этих схем он пустой; прежние ключи ответа не изменились
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`, новый раздел «data: round-trip»; прежние фикстуры импортируются как раньше
+
+**Dependencies:** Task 5
+
+**Files likely touched:** `vendor/bpmn_assistant/services/bpmn_json_generator.py`, `vendor/bpmn_assistant/services/element_details.py`, `server.py` (`bpmn_import`), `tests/smoke_test.py`
+
+**Estimated scope:** M
+
+## Task 7: Импорт чужих `.bpmn` и поле `warnings`
+
+**Description:** Файлы из bpmn-js и Camunda Modeler импортируются с данными, а то, что формат не выражает, называется в `warnings` и не валит импорт (критерий 3).
+
+**Acceptance criteria:**
+- [ ] Новые фикстуры в стиле bpmn-js: `tests/fixtures/data_simple.bpmn` (простой процесс), `tests/fixtures/data_pool_lanes.bpmn` (пул с дорожками). Импорт читает объекты, хранилища и связи задач, `warnings` пуст
+- [ ] `tests/fixtures/data_unsupported.bpmn` с `dataState`, связью события с данными и `dataInput` процесса: импорт проходит, в `warnings` три строки, в каждой - что пропущено и id; ассоциация аннотации к пропущенному элементу тоже пропущена с записью в `warnings`, а не валит импорт
+- [ ] Общий цикл по `tests/fixtures/*.bpmn` подхватывает три новые фикстуры и рисует их без предупреждений раскладки
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+
+**Dependencies:** Task 6
+
+**Files likely touched:** `vendor/bpmn_assistant/services/bpmn_json_generator.py`, `server.py`, `tests/fixtures/data_*.bpmn` (три новых), `tests/smoke_test.py`
+
+**Estimated scope:** M
+
+## Checkpoint: Импорт
+
+- [ ] Критерии спецификации 2, 3 выполнены
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+
+## Task 8: Линтер, раскладка и HTML-просмотр
+
+**Description:** `bpmn_lint` знает данные и не ругается на наклонные связи с данными, доводка раскладки их не ломает, HTML-просмотр показывает схему (критерий 6).
+
+**Acceptance criteria:**
+- [ ] `bpmn_lint` на схеме критерия 1 не выдаёт новых замечаний; данные входят в его набор `drawable`; связи с данными не обязаны быть ортогональными
+- [ ] Если прототип или задачи 3-7 показали, что `count_crossings` / `reduce_crossings` меняют выбор варианта из-за связей с данными, это исправлено; если нет - записано в плане, что правка не нужна
+- [ ] HTML схемы критерия 1 открывается в браузере, объект и хранилище видны, ошибок в консоли нет
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`; ручная проверка HTML во встроенном браузере
+
+**Dependencies:** Task 7
+
+**Files likely touched:** `bpmn_lint.py`, `layout_polish.py` (если нужно), `tests/smoke_test.py`
+
+**Estimated scope:** S
+
+## Task 9: Описание формата и README
+
+**Description:** `bpmn_format_guide` и README описывают данные (критерий 7), чтобы Claude писал JSON с данными без подсказок.
+
+**Acceptance criteria:**
+- [ ] В `bpmn_format_guide` есть раздел о данных с примером JSON: где стоят `dataObject` / `dataStore`, поля `data_inputs` / `data_outputs`, что не поддерживается
+- [ ] README: «Ограничения» и «Отличия от bpmn-assistant» описывают данные и поле `warnings` у `bpmn_import`; docstring `bpmn_import` обновлён
+- [ ] Пример JSON из гайда рисуется `bpmn_render` без ошибок (проверка в `smoke_test.py`)
+
+**Verification:**
+- [ ] `smoke_test.py` - `RESULT: ALL PASSED`
+
+**Dependencies:** Task 8
+
+**Files likely touched:** `vendor/bpmn_assistant/prompts/bpmn_representation.jinja2`, `server.py` (`GUIDE_PREFACE`, docstring), `README.md`, `tests/smoke_test.py`
+
+**Estimated scope:** S
+
+## Checkpoint: Complete
+
+- [ ] Все 7 критериев спецификации и Definition of Done выполнены
+- [ ] Ревью `sdd:sdd-reviewer` по `ace9294..HEAD`; Critical и required закрыты, Optional и Nit исправлены или записаны в Out of Scope
+- [ ] `spec/SPEC-bpmn-data.md` - `Status: implemented`
+- [ ] Спросить пользователя: перенаправить регистрацию сервера `bpmn` на клон и пушить ли в `Likontsev/BPMN-MCP`
