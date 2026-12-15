@@ -133,9 +133,15 @@ class BpmnJsonGenerator:
                                      f"{_shown(element.get('id'))}: transformations and assignments are not supported; "
                                      'the link itself is imported.')
             if outside:
+                reasons = []
+                for identifier in outside:
+                    # a link straight to the dataObject or dataStore, which only a reference should point to
+                    target = next((item.tag.split('}')[-1] for item in self.root.iter() if item.get('id') == identifier), None)
+                    what = {'dataObject': 'data object', 'dataStore': 'data store'}.get(target)
+                    reasons.append(f'{_shown(identifier)} is a {what} definition, not a {what} reference' if what else
+                                   f'{_shown(identifier)} is not a data object or data store of the same scope')
                 self.warnings.append(f"Skipped data link {_shown(child.get('id'))} of {_shown(element.get('id'))}: "
-                                     f"{', '.join(_shown(identifier) for identifier in outside)} "
-                                     'is not a data object or data store of the same scope.')
+                                     + '; '.join(reasons) + '.')
 
     def _read_artifacts(self, scope):
         """Annotations and associations of a scope. An association to data is skipped with a warning:

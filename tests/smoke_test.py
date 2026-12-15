@@ -908,6 +908,18 @@ async def main() -> None:
             "links": {"t": (["Ref_doc"], ["Ref_db"])}},
               f"data: import keeps the links whose transformation or assignment it skips {got and data_view(got['process'])}")
 
+        # A link straight to a dataObject or dataStore (the definition, not a reference) says so.
+        imp, got = await import_foreign("link-to-definition", foreign(linear(
+            '<bpmn:dataInputAssociation id="in_obj"><bpmn:sourceRef>Obj_doc</bpmn:sourceRef><bpmn:targetRef>pp</bpmn:targetRef></bpmn:dataInputAssociation>'
+            '<bpmn:dataOutputAssociation id="out_store"><bpmn:targetRef>Store_db</bpmn:targetRef></bpmn:dataOutputAssociation>',
+            '<bpmn:dataObjectReference id="Ref_doc" name="Doc" dataObjectRef="Obj_doc"/><bpmn:dataObject id="Obj_doc"/>'),
+            '<bpmn:dataStore id="Store_db" name="CRM"/>'))
+        lines = [] if got is None else got["warnings"]
+        check(got is not None and len(lines) == 2
+              and any(in_order(line, "in_obj", "Obj_doc", "data object definition, not a data object reference") for line in lines)
+              and any(in_order(line, "out_store", "Store_db", "data store definition, not a data store reference") for line in lines),
+              f"data: import says a link points at a dataObject or dataStore definition {text_of(imp)[:300] if got is None else lines}")
+
         # 2m. data: bpmn_lint and the drawing rules know data (criterion 6).
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
