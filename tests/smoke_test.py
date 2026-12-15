@@ -626,6 +626,11 @@ async def main() -> None:
         pool = json.loads(json.dumps(DATA_POOL_LANES))
         pool["process"][0]["process"][2]["branches"][0]["path"].append(obj("misplaced"))
         await expect_data_error("data object in a branch inside a pool", pool, "data object 'misplaced'", "top level", "branch of gateway 'big'")
+        await expect_data_error("data object in a branch inside a subprocess",
+                                data_case({"type": "subProcess", "id": "sp", "label": "sp", "process": [
+                                    {"type": "startEvent", "id": "sp_start"}, split("exclusiveGateway", [dtask("inner"), obj("misplaced")]),
+                                    {"type": "endEvent", "id": "sp_end"}]}),
+                                "data object 'misplaced'", "top level", "branch of gateway 'split'")
         await expect_data_error("data_outputs on a boundary event",
                                 data_case(guarded([{"type": "endEvent", "id": "fail_end"}], data_outputs=["doc"]), obj("doc")),
                                 "'fail'", "belong on tasks and subprocesses")
@@ -768,16 +773,18 @@ async def main() -> None:
         # Each line names the skipped item first (its id is the first fixture id in the line), then where it was.
         unsupported = FIXTURES / "data_unsupported.bpmn"
         fixture_ids = set(re.findall(r'\bid="([^"]+)"', unsupported.read_text(encoding="utf-8")))
-        skipped = {  # skipped item -> other ids its line must name
-            "DataState_0ok3r8x": {"DataObjectReference_1ap4v9z"},            # dataState of a data object
-            "DataObjectReference_0rq7s2c": {"DataObject_1h4c9xv"},           # isCollection of its dataObject
-            "DataOutputAssociation_0ev3nt1": {"StartEvent_1"},               # data link of an event
-            "DataInput_0cu5t1m": set(),                                      # dataInput of the process
-            "DataInputAssociation_1ci8w4r": {"Activity_0hd8k2w", "DataInput_0cu5t1m"},  # task link to it
-            "Association_0sk1p5d": {"DataInput_0cu5t1m"},                    # annotation on the skipped dataInput
-            "Association_1dt2a7m": {"DataObjectReference_1ap4v9z"},          # annotation on data (deferred)
+        outside = "is not a data object or data store of the same scope"
+        skipped = {  # skipped item -> other ids its line must name, and the reason it gives
+            "DataState_0ok3r8x": ({"DataObjectReference_1ap4v9z"}, "data states are not supported"),
+            "DataObjectReference_0rq7s2c": ({"DataObject_1h4c9xv"}, "collections are not supported"),
+            "DataOutputAssociation_0ev3nt1": ({"StartEvent_1"}, "data links of events are not supported"),
+            "DataInput_0cu5t1m": (set(), "process inputs and outputs are not supported"),
+            "DataInputAssociation_1ci8w4r": ({"Activity_0hd8k2w", "DataInput_0cu5t1m"}, outside),  # task link to it
+            # annotation on the skipped dataInput, and annotation on data (deferred)
+            "Association_0sk1p5d": ({"DataInput_0cu5t1m"}, "connects to dataInput DataInput_0cu5t1m, which the import skips"),
+            "Association_1dt2a7m": ({"DataObjectReference_1ap4v9z"}, "annotations on data objects and data stores are not supported"),
             # a task in the expanded subprocess reads data of the outer scope
-            "DataInputAssociation_0xs5c2p": {"Activity_0fl3gq2", "DataObjectReference_1ap4v9z"},
+            "DataInputAssociation_0xs5c2p": ({"Activity_0fl3gq2", "DataObjectReference_1ap4v9z"}, outside),
         }
 
         def first_id(line):
@@ -795,8 +802,10 @@ async def main() -> None:
                 by_item.setdefault(first_id(line), []).append(line)
             check(len(lines) == len(skipped) and all(
                 len(by_item.get(item, [])) == 1 and all(other in by_item[item][0] for other in others)
-                for item, others in skipped.items()),
+                for item, (others, _) in skipped.items()),
                 f"data: import {name} names each skip once with its ids: {lines}")
+            check(all(reason in by_item.get(item, [""])[0] for item, (_, reason) in skipped.items()),
+                  f"data: import {name} gives each skip its own reason: {lines}")
             check(data_view(got["process"]) == {
                 "data": {"Activity_1sp0arc": [("dataObject", "DataObjectReference_1ar6c0d", "Archive record")],
                          scope: [("dataObject", "DataObjectReference_0rq7s2c", "Request"),
