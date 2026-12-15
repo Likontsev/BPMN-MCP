@@ -6,7 +6,9 @@ from bpmn_assistant.core.schemas import (
     InclusiveGateway, ParallelGateway, TextAnnotation,
     SubProcess, BoundaryEvent, TimerDefinition,
 )
-from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DATA_TYPES, DETAIL_FIELDS, REFERENCE_TYPES, is_link
+from bpmn_assistant.services.element_details import (
+    ARTIFACT_TYPES, DATA_TYPES, DETAIL_FIELDS, REFERENCE_TYPES, data_definition_id, data_ids, is_link,
+)
 from bpmn_assistant.services.bpmn_process_transformer import BpmnProcessTransformer
 from bpmn_assistant.services.pools import has_pools
 
@@ -358,6 +360,18 @@ def validate_pools(pools: list) -> None:
             raise ValueError(f'Duplicate or invalid BPMN ID: {identifier}')
         seen.add(identifier)
 
+    def reserve_scope(scope, nodes):
+        # Data ids and their derived ids are diagram-wide: <id>_store lands in the shared definitions.
+        for item in scope:
+            if item['type'] in ARTIFACT_TYPES:
+                reserve(item['id'])
+            elif item['type'] in DATA_TYPES:
+                reserve(item['id'])
+                reserve(data_definition_id(item))
+        for node in nodes:
+            for identifier in data_ids(node):
+                reserve(identifier)
+
     for pool in pools:
         BPMNPool.model_validate(pool)
         reserve(pool['id'])
@@ -376,9 +390,7 @@ def validate_pools(pools: list) -> None:
             validate_bpmn(contents)
         transformed = BpmnProcessTransformer().transform(contents)
         all_nodes.extend(transformed['elements'])
-        for artifact in contents:
-            if artifact['type'] in ARTIFACT_TYPES:
-                reserve(artifact['id'])
+        reserve_scope(contents, transformed['elements'])
         node_ids = {node['id'] for node in transformed['elements']}
         for node in transformed['elements']:
             reserve(node['id'])
@@ -406,9 +418,7 @@ def validate_pools(pools: list) -> None:
                     reserve(f"{node['eventDefinition']}_{node['id']}")
             for flow in graph['flows']:
                 reserve(flow['id'])
-            for artifact in nested:
-                if artifact['type'] in ARTIFACT_TYPES:
-                    reserve(artifact['id'])
+            reserve_scope(nested, graph['elements'])
 
     for identifier in event_references(all_nodes):
         reserve(identifier)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import json
 import sys
@@ -170,6 +171,59 @@ DATA_STORE_SIMPLE = {
         {"type": "endEvent", "id": "end", "label": "Готово"},
         {"type": "dataObject", "id": "request_doc", "label": "Заявка"},
         {"type": "dataStore", "id": "registry", "label": "Реестр заявок"},
+    ]
+}
+
+# Criterion 1 of spec/SPEC-bpmn-data.md: a pool with lanes, one data object and one data store,
+# a task in a gateway branch reads the object and writes the store. Data need no lane_id.
+DATA_POOL_LANES = {
+    "process": [{
+        "type": "pool", "id": "company", "process_id": "company_process", "label": "Компания",
+        "lanes": [{"id": "clerk", "label": "Сотрудник"}, {"id": "manager", "label": "Руководитель"}],
+        "process": [
+            {"type": "startEvent", "id": "start", "label": "Заявка получена", "lane_id": "clerk"},
+            {"type": "userTask", "id": "register", "label": "Зарегистрировать заявку", "lane_id": "clerk"},
+            {"type": "exclusiveGateway", "id": "big", "label": "Сумма большая?", "lane_id": "clerk", "has_join": True,
+             "branches": [
+                 {"condition": "Да", "path": [
+                     {"type": "userTask", "id": "approve", "label": "Согласовать", "lane_id": "manager",
+                      "data_inputs": ["request_doc"], "data_outputs": ["registry"]},
+                 ]},
+                 {"condition": "Нет", "path": []},
+             ]},
+            {"type": "endEvent", "id": "end", "label": "Заявка обработана", "lane_id": "clerk"},
+            {"type": "dataObject", "id": "request_doc", "label": "Заявка"},
+            {"type": "dataStore", "id": "registry", "label": "Реестр заявок"},
+        ],
+    }]
+}
+
+# Two pools, each with its own data object and data store, and a message flow between them.
+DATA_TWO_POOLS = {
+    "process": [
+        {
+            "type": "pool", "id": "customer", "process_id": "customer_process", "label": "Клиент",
+            "message_flows": [{"id": "mf_request", "source_ref": "send_request", "target_ref": "receive_request"}],
+            "process": [
+                {"type": "startEvent", "id": "c_start"},
+                {"type": "sendTask", "id": "send_request", "label": "Отправить обращение",
+                 "data_inputs": ["c_doc"], "data_outputs": ["c_db"]},
+                {"type": "endEvent", "id": "c_end"},
+                {"type": "dataObject", "id": "c_doc", "label": "Обращение"},
+                {"type": "dataStore", "id": "c_db", "label": "Личный кабинет"},
+            ],
+        },
+        {
+            "type": "pool", "id": "support", "process_id": "support_process", "label": "Поддержка",
+            "process": [
+                {"type": "startEvent", "id": "s_start"},
+                {"type": "receiveTask", "id": "receive_request", "label": "Получить обращение",
+                 "data_outputs": ["s_doc", "s_db"]},
+                {"type": "endEvent", "id": "s_end"},
+                {"type": "dataObject", "id": "s_doc", "label": "Карточка обращения"},
+                {"type": "dataStore", "id": "s_db", "label": "CRM"},
+            ],
+        },
     ]
 }
 
@@ -422,6 +476,92 @@ async def main() -> None:
             check({"registry", "archive_db", "request_doc"} <= shapes and links <= edges
                   and not {"registry_store", "archive_db_store"} & shapes,
                   f"data: DI for data stores (shapes {sorted(shapes)}, missing edges {sorted(links - edges)})")
+
+        # 2g. data: pool with lanes (criterion 1). Data live in the pool's process, stay out of
+        #     the lanes' flowNodeRef, and the store goes to definitions once.
+        res = await client.call_tool("bpmn_render", {"process": DATA_POOL_LANES, "output_path": "data-pool-lanes"})
+        check(not res.is_error, "data: pool with lanes renders: " + (text_of(res)[:400] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(not data["warnings"], f"data: pool with lanes has no warnings {data['warnings']}")
+            counts = data["elements"]
+            check((counts.get("dataObjectReference"), counts.get("dataStoreReference"),
+                   counts.get("dataInputAssociation"), counts.get("dataOutputAssociation")) == (1, 1, 1, 1),
+                  f"data: pool with lanes elements count data {counts}")
+            root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
+            parent = {child: el for el in root.iter() for child in el}
+            by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
+            stores = [el for el in root.iter() if tag(el) == "dataStore"]
+            check(len(stores) == 1 and parent[stores[0]] is root and stores[0].get("id") == "registry_store"
+                  and stores[0].get("name") == "Реестр заявок", f"data: pool with lanes has dataStore registry_store once in definitions ({len(stores)})")
+            for ident, kind_name, ref_attr, hidden in (("registry", "dataStoreReference", "dataStoreRef", "registry_store"),
+                                                       ("request_doc", "dataObjectReference", "dataObjectRef", "request_doc_object")):
+                ref = by_id.get(ident)
+                check(ref is not None and tag(ref) == kind_name and ref.get(ref_attr) == hidden
+                      and parent[ref].get("id") == "company_process", f"data: {kind_name} {ident} in company_process")
+            obj = by_id.get("request_doc_object")
+            check(obj is not None and tag(obj) == "dataObject" and parent[obj].get("id") == "company_process",
+                  "data: dataObject request_doc_object in company_process")
+            for ident, kind_name in (("approve_in_request_doc", "dataInputAssociation"), ("approve_out_registry", "dataOutputAssociation")):
+                link = by_id.get(ident)
+                check(link is not None and tag(link) == kind_name and parent[link].get("id") == "approve",
+                      f"data: {kind_name} {ident} inside approve")
+            lane_refs = {el.text for el in root.iter() if tag(el) == "flowNodeRef"}
+            check("approve" in lane_refs and not {"request_doc", "registry", "request_doc_object", "registry_store"} & lane_refs,
+                  f"data: data stay out of the lanes' flowNodeRef {sorted(lane_refs)}")
+            bounds = {el.get("bpmnElement"): next(b for b in el if tag(b) == "Bounds") for el in root.iter() if tag(el) == "BPMNShape"}
+            edges = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNEdge"}
+            check({"request_doc", "registry"} <= set(bounds) and {"approve_in_request_doc", "approve_out_registry"} <= edges
+                  and not {"request_doc_object", "registry_store"} & set(bounds),
+                  f"data: pool with lanes has DI for visible data (shapes {sorted(bounds)}, edges {sorted(edges)})")
+            print("    bounds:", {k: tuple(bounds[k].get(a) for a in ("x", "y", "width", "height"))
+                                  for k in ("company", "clerk", "manager", "approve", "request_doc", "registry") if k in bounds})
+
+        # 2h. data: two pools, each with its own data; the stores go to definitions once each.
+        res = await client.call_tool("bpmn_render", {"process": DATA_TWO_POOLS, "output_path": "data-two-pools"})
+        check(not res.is_error, "data: two pools render: " + (text_of(res)[:400] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(not data["warnings"], f"data: two pools have no warnings {data['warnings']}")
+            check((data["elements"].get("dataObjectReference"), data["elements"].get("dataStoreReference")) == (2, 2),
+                  f"data: two pools elements count data {data['elements']}")
+            root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
+            parent = {child: el for el in root.iter() for child in el}
+            ids = [el.get("id") for el in root.iter() if el.get("id")]
+            check(len(ids) == len(set(ids)), f"data: two pools have unique XML ids {sorted({i for i in ids if ids.count(i) > 1})}")
+            stores = sorted(el.get("id") for el in root if tag(el) == "dataStore")
+            check(stores == ["c_db_store", "s_db_store"] and sum(tag(el) == "dataStore" for el in root.iter()) == 2,
+                  f"data: two pools have one dataStore per store in definitions {stores}")
+            by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
+            for ident, process_id in (("c_doc", "customer_process"), ("c_db", "customer_process"),
+                                      ("s_doc", "support_process"), ("s_db", "support_process")):
+                check(ident in by_id and parent[by_id[ident]].get("id") == process_id, f"data: {ident} in {process_id}")
+            shapes = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNShape"}
+            edges = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNEdge"}
+            links = {"send_request_in_c_doc", "send_request_out_c_db", "receive_request_out_s_doc", "receive_request_out_s_db"}
+            check({"c_doc", "c_db", "s_doc", "s_db"} <= shapes and links | {"mf_request"} <= edges,
+                  f"data: two pools have DI for data (missing edges {sorted(links - edges)})")
+
+        # 2i. data: ids are diagram-wide across pools, and a task cannot link to another pool's data.
+        def two_pools_with(change):
+            proc = json.loads(json.dumps(DATA_TWO_POOLS))
+            change(*(pool["process"] for pool in proc["process"]))
+            return proc
+        def same_data_id(customer, support):
+            support[1]["data_outputs"] = ["c_doc", "s_db"]
+            support[3]["id"] = "c_doc"
+        def derived_store_id(customer, support): support[2]["id"] = "c_db_store"
+        def derived_link_id(customer, support): support[0]["id"] = "send_request_out_c_db"
+        def foreign_data(customer, support): support[1]["data_outputs"] = ["s_doc", "c_db"]
+        for name, change, ident in (("same data id in two pools", same_data_id, "c_doc"),
+                                    ("derived store id taken in another pool", derived_store_id, "c_db_store"),
+                                    ("derived link id taken in another pool", derived_link_id, "send_request_out_c_db"),
+                                    ("link to another pool's data", foreign_data, "c_db")):
+            bad = await client.call_tool("bpmn_render", {"process": two_pools_with(change), "output_path": "data-bad"})
+            check(bad.is_error and "Invalid process JSON" in text_of(bad) and re.search(rf"\b{ident}\b", text_of(bad)) is not None,
+                  f"data: {name} -> error naming {ident}: {text_of(bad)[:300]}")
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
