@@ -328,8 +328,16 @@ def bpmn_import(path: str) -> dict[str, Any]:
           (converted from XML; use it when the .bpmn was edited by hand or came from
           another tool). Supported: tasks, events, exclusive/inclusive/parallel gateways,
           embedded subprocesses, timer/error boundary handlers, pools, flat lanes, message
-          flows, text annotations. Positions are not kept:
+          flows, text annotations, data objects and data stores with the data links of
+          tasks and subprocesses (data_inputs / data_outputs). Positions are not kept:
           the next bpmn_render lays the diagram out again.
+    Returns path, source, process and warnings. warnings is always present: a list of
+    one line per thing the .bpmn has but the format cannot express, naming it by id and
+    saying why it was skipped. Today these are data only: data states and the collection
+    marker (the data object itself is kept), process-level dataInput/dataOutput, data
+    links of events, data links to data of another scope, and associations of text
+    annotations to data. The rest of the process is imported. Show the warnings to the
+    user before rendering the result again. For a .json file warnings is always empty.
     """
     file = Path(os.path.expandvars(os.path.expanduser(path.strip())))
     if not file.is_absolute():
