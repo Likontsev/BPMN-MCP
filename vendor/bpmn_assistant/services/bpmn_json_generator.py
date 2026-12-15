@@ -108,7 +108,8 @@ class BpmnJsonGenerator:
                                              'process inputs and outputs are not supported.')
 
     def _skip_data_links(self, element, kind, scope_data):
-        """Data links the format cannot express: those of events, and those to anything but data of the same scope."""
+        """Data links the format cannot express: those of events, those without a data end, and those to anything
+        but data of the same scope. A transformation or assignment of a link that is read is named too."""
         activity = kind == 'subProcess' or kind.lower().endswith('task')
         for child in element:
             link_kind = child.tag.split('}')[-1]
@@ -119,8 +120,18 @@ class BpmnJsonGenerator:
                                      'data links of events are not supported.')
                 continue
             end = 'sourceRef' if link_kind == 'dataInputAssociation' else 'targetRef'
-            outside = [identifier for identifier in ((reference.text or '').strip() for reference in child.findall(f'{{*}}{end}'))
-                       if identifier not in scope_data]
+            ends = [identifier for identifier in ((reference.text or '').strip() for reference in child.findall(f'{{*}}{end}'))
+                    if identifier]
+            outside = [identifier for identifier in ends if identifier not in scope_data]
+            # the format has no field for how data is mapped; the link itself is still read
+            mapping = [part for part in ('transformation', 'assignment') if child.find(f'{{*}}{part}') is not None]
+            if not ends:
+                self.warnings.append(f"Skipped data link {_shown(child.get('id'))} of {_shown(element.get('id'))}: "
+                                     f'it has no {end}, so it links no data.')
+            elif not outside and mapping:
+                self.warnings.append(f"Skipped the {' and '.join(mapping)} of data link {_shown(child.get('id'))} of "
+                                     f"{_shown(element.get('id'))}: transformations and assignments are not supported; "
+                                     'the link itself is imported.')
             if outside:
                 self.warnings.append(f"Skipped data link {_shown(child.get('id'))} of {_shown(element.get('id'))}: "
                                      f"{', '.join(_shown(identifier) for identifier in outside)} "

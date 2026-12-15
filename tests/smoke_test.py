@@ -881,6 +881,33 @@ async def main() -> None:
               f"data: import quotes names and references from the file in warnings and cuts them to 80 characters "
               f"{text_of(imp)[:300] if got is None else lines}")
 
+        # A data link without its data end is skipped with a line; a transformation or assignment
+        # inside a link is skipped with a line, and the link itself comes through.
+        imp, got = await import_foreign("link-details", foreign(linear(
+            '<bpmn:dataInputAssociation id="no_source"><bpmn:targetRef>pp</bpmn:targetRef></bpmn:dataInputAssociation>'
+            '<bpmn:dataInputAssociation id="empty_source"><bpmn:sourceRef/><bpmn:targetRef>pp</bpmn:targetRef></bpmn:dataInputAssociation>'
+            '<bpmn:dataOutputAssociation id="no_target"/>'
+            '<bpmn:dataInputAssociation id="in_doc"><bpmn:sourceRef>Ref_doc</bpmn:sourceRef><bpmn:targetRef>pp</bpmn:targetRef>'
+            '<bpmn:transformation>upper(doc)</bpmn:transformation></bpmn:dataInputAssociation>'
+            '<bpmn:dataOutputAssociation id="out_db"><bpmn:targetRef>Ref_db</bpmn:targetRef>'
+            '<bpmn:assignment id="as1"><bpmn:from>a</bpmn:from><bpmn:to>b</bpmn:to></bpmn:assignment></bpmn:dataOutputAssociation>',
+            '<bpmn:dataObjectReference id="Ref_doc" name="Doc" dataObjectRef="Obj_doc"/><bpmn:dataObject id="Obj_doc"/>'
+            '<bpmn:dataStoreReference id="Ref_db" name="CRM" dataStoreRef="Store_db"/>'),
+            '<bpmn:dataStore id="Store_db" name="CRM"/>'))
+        lines = [] if got is None else got["warnings"]
+        check(got is not None and len(lines) == 5
+              and any(in_order(line, "no_source", "t:", "no sourceRef") for line in lines)
+              and any(in_order(line, "empty_source", "t:", "no sourceRef") for line in lines)
+              and any(in_order(line, "no_target", "t:", "no targetRef") for line in lines)
+              and any(in_order(line, "transformation", "in_doc", "t:", "not supported") for line in lines)
+              and any(in_order(line, "assignment", "out_db", "t:", "not supported") for line in lines),
+              f"data: import names a data link without its data end and a transformation or assignment in a link "
+              f"{text_of(imp)[:300] if got is None else lines}")
+        check(got is not None and data_view(got["process"]) == {
+            "data": {"process": [("dataObject", "Ref_doc", "Doc"), ("dataStore", "Ref_db", "CRM")]},
+            "links": {"t": (["Ref_doc"], ["Ref_db"])}},
+              f"data: import keeps the links whose transformation or assignment it skips {got and data_view(got['process'])}")
+
         # 2m. data: bpmn_lint and the drawing rules know data (criterion 6).
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
