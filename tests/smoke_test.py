@@ -24,6 +24,18 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 # .bpmn of PURCHASE_RU, TWO_POOLS and ADVANCED as rendered before data objects were added.
 GOLDEN = ROOT / "tests" / "golden"
+# layout/vendor/bpmn-auto-layout/index.js is the package's dist/index.js with exactly these
+# replacements (layout/vendor/bpmn-auto-layout/PATCH.md): (line in the package, line in the copy).
+LAYOUT_PACKAGE = ROOT / "layout" / "node_modules" / "bpmn-auto-layout" / "dist" / "index.js"
+LAYOUT_COPY = ROOT / "layout" / "vendor" / "bpmn-auto-layout" / "index.js"
+LAYOUT_PATCH = [
+    ("function findContainingArtifactContainers(elementBounds, shapes) {",
+     "function findContainingArtifactContainers(elementBounds, shapes, owner) {"),
+    ("      return (\n        is(element, 'bpmn:Lane') ||",
+     "      return element !== owner && (\n        is(element, 'bpmn:Lane') ||"),
+    ("? findContainingArtifactContainers(ownerBounds, graphShapes)\n",
+     "? findContainingArtifactContainers(ownerBounds, graphShapes, is(record.element, 'bpmn:TextAnnotation') ? null : owner)\n"),
+]
 
 PURCHASE_RU = {
     "process": [
@@ -304,6 +316,61 @@ async def main() -> None:
             links = {"review_in_request_doc", "review_out_review_note", "draft_out_draft_doc"}
             check(visible <= shapes and links <= edges and not {i + "_object" for i in visible} & shapes,
                   f"data: DI for visible data elements (missing shapes {sorted(visible - shapes)}, edges {sorted(links - edges)})")
+
+        # 2d. data: subprocess links. The subprocess itself reads and writes data objects of the
+        #     outer scope: expanded and collapsed, with and without its own data object inside.
+        #     bpmn-auto-layout 2.0.0-alpha.2 fails on these without the patch in layout/vendor.
+        def tag(el): return el.tag.rsplit("}", 1)[-1]
+        def corners(b):
+            x, y, w, h = (float(b.get(k)) for k in ("x", "y", "width", "height"))
+            return x, y, x + w, y + h
+        def apart(a, b): return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+        for expanded in (True, False):
+            for own in (False, True):
+                name = f"data-subprocess-{'expanded' if expanded else 'collapsed'}{'-own' if own else ''}"
+                inner = [{"type": "startEvent", "id": "sp_start"},
+                         {"type": "task", "id": "sp_work", "label": "Обработать", **({"data_outputs": ["sp_note"]} if own else {})},
+                         {"type": "endEvent", "id": "sp_end"}]
+                if own:
+                    inner.append({"type": "dataObject", "id": "sp_note", "label": "Заметка"})
+                proc = {"process": [
+                    {"type": "startEvent", "id": "start"},
+                    {"type": "subProcess", "id": "handle", "label": "Обработка", "expanded": expanded,
+                     "data_inputs": ["in_doc"], "data_outputs": ["out_doc"], "process": inner},
+                    {"type": "endEvent", "id": "end"},
+                    {"type": "dataObject", "id": "in_doc", "label": "Входящий"},
+                    {"type": "dataObject", "id": "out_doc", "label": "Результат"},
+                ]}
+                res = await client.call_tool("bpmn_render", {"process": proc, "output_path": name})
+                check(not res.is_error, f"data: subprocess links {name} renders: " + (text_of(res)[:400] if res.is_error else "ok"))
+                if res.is_error:
+                    continue
+                data = payload(res)
+                check(not data["warnings"], f"data: subprocess links {name} has no warnings {data['warnings']}")
+                root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
+                planes = [{s.get("bpmnElement"): next(b for b in s if tag(b) == "Bounds") for s in plane if tag(s) == "BPMNShape"}
+                          for plane in root.iter() if tag(plane) == "BPMNPlane"]
+                edges = {el.get("bpmnElement") for el in root.iter() if tag(el) == "BPMNEdge"}
+                links = {"handle_in_in_doc", "handle_out_out_doc"} | ({"sp_work_out_sp_note"} if own else set())
+                own_shape = not own or any("sp_note" in shapes for shapes in planes)
+                check(links <= edges and own_shape,
+                      f"data: subprocess links {name} have BPMNEdge (missing {sorted(links - edges)}, own object shape {own_shape})")
+                outer = next((shapes for shapes in planes if "handle" in shapes), {})
+                placed = {d: d in outer and "handle" in outer and apart(corners(outer[d]), corners(outer["handle"])) for d in ("in_doc", "out_doc")}
+                check(all(placed.values()), f"data: subprocess links {name} objects outside the subprocess shape {placed}")
+
+        # 2e. The vendored bpmn-auto-layout differs from the installed package only by LAYOUT_PATCH,
+        #     so an update of the package cannot drop the patch silently.
+        if not LAYOUT_COPY.exists() or not LAYOUT_PACKAGE.exists():
+            check(False, f"layout patch: {LAYOUT_COPY} and {LAYOUT_PACKAGE} exist")
+        else:
+            copy = LAYOUT_COPY.read_text(encoding="utf-8").replace("\r\n", "\n")
+            package = LAYOUT_PACKAGE.read_text(encoding="utf-8").replace("\r\n", "\n")
+            counts = [copy.count(patched) for _, patched in LAYOUT_PATCH]
+            for original, patched in LAYOUT_PATCH:
+                copy = copy.replace(patched, original)
+            check(counts == [1] * len(LAYOUT_PATCH) and copy == package,
+                  f"layout patch: copy = package + LAYOUT_PATCH only (patched lines found {counts}, rest equal {copy == package})")
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
