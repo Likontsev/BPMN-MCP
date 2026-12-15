@@ -164,7 +164,9 @@ def _layout(xml: str) -> tuple[str, list[dict]]:
         raise ToolError(f"Auto-layout timed out after {LAYOUT_TIMEOUT_S} s.") from exc
     if result.returncode != 0:
         detail = (result.stderr or "").strip().splitlines()
-        raise ToolError("Auto-layout failed: " + (" | ".join(detail[-5:]) or f"exit code {result.returncode}"))
+        # layout.mjs prints error.stack: keep the message ("LayoutError: ...", maybe several lines), drop the frames.
+        message = [line.strip() for line in detail if line.strip() and not line.lstrip().startswith("at ")]
+        raise ToolError("Auto-layout failed: " + (" | ".join(message or detail[-5:]) or f"exit code {result.returncode}"))
     data = json.loads(result.stdout)
     return data["xml"], data.get("warnings", [])
 

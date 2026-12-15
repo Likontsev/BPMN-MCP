@@ -773,6 +773,21 @@ async def main() -> None:
             n = count_crossings(Path(payload(res)["bpmn"]).read_text(encoding="utf-8"))
             check(n == 0, f"layout loop-back: no crossings ({n})")
 
+        # 3d. A layout failure names the package's error, not only the tail of its stack trace.
+        #     A sequence flow to a missing node makes bpmn-auto-layout throw a LayoutError.
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import server as bpmn_server
+        broken = ('<?xml version="1.0"?><definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="d">'
+                  '<process id="p"><task id="t"/><sequenceFlow id="f" sourceRef="t" targetRef="missing"/></process></definitions>')
+        try:
+            bpmn_server._layout(broken)
+            message = "(no error)"
+        except Exception as exc:  # ToolError expected
+            message = f"{type(exc).__name__}: {exc}"
+        check(message.startswith("ToolError: Auto-layout failed: LayoutError: A sequence flow must reference")
+              and " at " not in message, f"layout failure shows the package error: {message[:300]}")
+
         # 4. Upstream fixture corpus: .bpmn -> JSON -> render.
         EXPECTED_REFUSALS = {"parallel_gateway_no_join", "two_start_events"}
         for fixture in sorted(FIXTURES.glob("*.bpmn")):
