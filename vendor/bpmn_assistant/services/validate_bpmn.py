@@ -247,6 +247,9 @@ def validate_details(process):
     for node in nodes.values():
         for field in ('data_inputs', 'data_outputs'):
             for reference in node.get(field) or []:
+                if reference in nodes:
+                    raise ValueError(f"{field} of '{node['id']}' refers to '{reference}', which is a {nodes[reference]['type']}, "
+                                     "not a data object or data store.")
                 if reference not in data:
                     raise ValueError(f"{field} of '{node['id']}' refers to '{reference}', which is not a data object or data store "
                                      "at the top level of the same process, pool or subprocess.")
@@ -381,16 +384,18 @@ def _process_has_end_event(process: list[dict]) -> bool:
 def validate_pools(pools: list) -> None:
     """Validate pool contents, lane assignments, and diagram-wide IDs."""
     _validate_data_placement(pools)
-    seen = {'definitions_1', 'Collaboration_1'}
+    # id -> where a derived id comes from, so a clash with a hidden XML id explains itself
+    seen = dict.fromkeys(('definitions_1', 'Collaboration_1'))
     endpoints = {}
     all_nodes = []
     artifacts = [item for item in pools if item.get('type') in ARTIFACT_TYPES]
     pools = [item for item in pools if item.get('type') not in ARTIFACT_TYPES]
 
-    def reserve(identifier):
+    def reserve(identifier, origin=None):
         if not isinstance(identifier, str) or not identifier or identifier in seen:
-            raise ValueError(f'Duplicate or invalid BPMN ID: {identifier}')
-        seen.add(identifier)
+            origin = origin or (seen.get(identifier) if isinstance(identifier, str) else None)
+            raise ValueError(f'Duplicate or invalid BPMN ID: {identifier}' + (f' ({origin})' if origin else ''))
+        seen[identifier] = origin
 
     def reserve_scope(scope, nodes):
         # Data ids and their derived ids are diagram-wide: <id>_store lands in the shared definitions.
@@ -399,10 +404,10 @@ def validate_pools(pools: list) -> None:
                 reserve(item['id'])
             elif item['type'] in DATA_TYPES:
                 reserve(item['id'])
-                reserve(data_definition_id(item))
+                reserve(data_definition_id(item), f"derived from {item['type']} '{item['id']}'")
         for node in nodes:
             for identifier in data_ids(node):
-                reserve(identifier)
+                reserve(identifier, f"derived from the data links of '{node['id']}'")
 
     for pool in pools:
         BPMNPool.model_validate(pool)

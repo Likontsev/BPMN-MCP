@@ -603,6 +603,28 @@ async def main() -> None:
         await expect_data_error("data_outputs on a boundary event",
                                 data_case(guarded([{"type": "endEvent", "id": "fail_end"}], data_outputs=["doc"]), obj("doc")),
                                 "'fail'", "belong on tasks and subprocesses")
+        await expect_data_error("data_inputs to a missing id", data_case(dtask("t", data_inputs=["nope"]), obj("doc")),
+                                "data_inputs of 't'", "'nope'")
+        await expect_data_error("data_inputs to a task", data_case(dtask("t", data_inputs=["u"]), dtask("u")),
+                                "data_inputs of 't'", "'u', which is a task")
+        await expect_data_error("data_outputs on an event", data_case({"type": "intermediateThrowEvent", "id": "ev", "data_outputs": ["doc"]}, obj("doc")),
+                                "'ev'", "belong on tasks and subprocesses")
+        await expect_data_error("data_outputs on an event in a branch",
+                                data_case(split("exclusiveGateway", [dtask("inner"), {"type": "intermediateThrowEvent", "id": "ev", "data_outputs": ["doc"]}]), obj("doc")),
+                                "'ev'", "belong on tasks and subprocesses")
+        await expect_data_error("same id for data and a task", data_case(dtask("t"), obj("t")), "Duplicate element ID found: t")
+        await expect_data_error("same id for two data", data_case(obj("doc"), store("doc")), "Duplicate element ID found: doc")
+        # Hidden XML ids from tasks/plan.md: <id>_object, <id>_store, <task>_in_<id>, <task>_out_<id>, <task>_data_target.
+        await expect_data_error("task takes the derived object id", data_case(dtask("doc_object"), obj("doc")),
+                                "doc_object", "derived from dataObject 'doc'")
+        await expect_data_error("task takes the derived store id", data_case(dtask("db_store"), store("db")),
+                                "db_store", "derived from dataStore 'db'")
+        await expect_data_error("task takes the derived input link id", data_case(dtask("t", data_inputs=["doc"]), dtask("t_in_doc"), obj("doc")),
+                                "t_in_doc", "derived from the data links of 't'")
+        await expect_data_error("task takes the derived output link id", data_case(dtask("t", data_outputs=["doc"]), dtask("t_out_doc"), obj("doc")),
+                                "t_out_doc", "derived from the data links of 't'")
+        await expect_data_error("data takes the derived placeholder id", data_case(dtask("t", data_inputs=["doc"]), obj("doc"), obj("t_data_target")),
+                                "t_data_target", "derived from the data links of 't'")
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})

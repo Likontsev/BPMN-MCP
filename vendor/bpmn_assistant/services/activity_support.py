@@ -28,13 +28,15 @@ def scopes(process):
 def validate_scope_tree(process):
     # Run for every process, not only ones with subprocesses or boundary events:
     # duplicate ids, flow-id collisions and misplaced start events exist everywhere.
-    seen = {'definitions_1', 'Process_1', 'Collaboration_1'}
+    # id -> where a derived id comes from, so a clash with a hidden XML id explains itself
+    seen = dict.fromkeys(('definitions_1', 'Process_1', 'Collaboration_1'))
     all_nodes = []
 
-    def reserve(identifier):
+    def reserve(identifier, origin=None):
         if not identifier or identifier in seen:
-            raise ValueError(f'Duplicate or invalid BPMN ID: {identifier}')
-        seen.add(identifier)
+            origin = origin or seen.get(identifier)
+            raise ValueError(f'Duplicate or invalid BPMN ID: {identifier}' + (f' ({origin})' if origin else ''))
+        seen[identifier] = origin
 
     for scope, graph in scopes(process):
         all_nodes.extend(graph['elements'])
@@ -44,13 +46,13 @@ def validate_scope_tree(process):
             if node.get('eventDefinition'):
                 reserve(f"{node['eventDefinition']}_{node['id']}")
             for identifier in data_ids(node):
-                reserve(identifier)
+                reserve(identifier, f"derived from the data links of '{node['id']}'")
         for item in scope:
             if item['type'] in ARTIFACT_TYPES:
                 reserve(item['id'])
             elif item['type'] in DATA_TYPES:
                 reserve(item['id'])
-                reserve(data_definition_id(item))
+                reserve(data_definition_id(item), f"derived from {item['type']} '{item['id']}'")
         if sum(node['type'] == 'startEvent' for node in nodes.values()) != 1:
             raise ValueError('Each scope requires exactly one start; boundary paths cannot contain start events.')
         for flow in graph['flows']:
@@ -82,5 +84,5 @@ def validate_scope_tree(process):
                     raise ValueError('Boundary paths must end in an end event or reconnect using next.')
                 pending.extend(flow['targetRef'] for flow in graph['flows'] if flow['sourceRef'] == current['id'])
     from bpmn_assistant.services.validate_bpmn import event_references
-    if set(event_references(all_nodes)) & seen:
+    if set(event_references(all_nodes)) & seen.keys():
         raise ValueError('Event reference IDs must not collide with diagram element IDs.')
