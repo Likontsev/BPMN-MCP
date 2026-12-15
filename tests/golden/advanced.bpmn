@@ -1,0 +1,220 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="definitions_1" targetNamespace="https://bpmn-assistant.local/processes">
+  <process id="Process_1" isExecutable="false">
+    <startEvent id="start" name="Каждый понедельник">
+      <outgoing>start-collect</outgoing>
+      <timerEventDefinition id="timerEventDefinition_start">
+        <timeCycle>R/2026-12-07T09:00:00Z/P1W</timeCycle>
+      </timerEventDefinition>
+    </startEvent>
+    <userTask id="collect" name="Собрать заявки">
+      <incoming>start-collect</incoming>
+      <outgoing>collect-check</outgoing>
+      <multiInstanceLoopCharacteristics />
+    </userTask>
+    <subProcess id="check" name="Проверка">
+      <incoming>collect-check</incoming>
+      <outgoing>check-approve</outgoing>
+      <startEvent id="check_start">
+        <outgoing>check_start-verify</outgoing>
+      </startEvent>
+      <serviceTask id="verify" name="Проверить бюджет">
+        <incoming>check_start-verify</incoming>
+        <outgoing>verify-check_end</outgoing>
+      </serviceTask>
+      <endEvent id="check_end">
+        <incoming>verify-check_end</incoming>
+      </endEvent>
+      <sequenceFlow id="check_start-verify" sourceRef="check_start" targetRef="verify" />
+      <sequenceFlow id="verify-check_end" sourceRef="verify" targetRef="check_end" />
+    </subProcess>
+    <subProcess id="approve" name="Согласование">
+      <incoming>check-approve</incoming>
+      <outgoing>approve-wait_reply</outgoing>
+      <startEvent id="approve_start">
+        <outgoing>approve_start-sign</outgoing>
+      </startEvent>
+      <userTask id="sign" name="Подписать">
+        <incoming>approve_start-sign</incoming>
+        <outgoing>sign-approve_end</outgoing>
+      </userTask>
+      <endEvent id="approve_end">
+        <incoming>sign-approve_end</incoming>
+      </endEvent>
+      <sequenceFlow id="approve_start-sign" sourceRef="approve_start" targetRef="sign" />
+      <sequenceFlow id="sign-approve_end" sourceRef="sign" targetRef="approve_end" />
+    </subProcess>
+    <intermediateCatchEvent id="wait_reply" name="Ответ поставщика">
+      <incoming>approve-wait_reply</incoming>
+      <outgoing>wait_reply-go_archive</outgoing>
+      <messageEventDefinition id="messageEventDefinition_wait_reply" />
+    </intermediateCatchEvent>
+    <intermediateThrowEvent id="go_archive" name="В архив">
+      <incoming>wait_reply-go_archive</incoming>
+      <linkEventDefinition id="linkEventDefinition_go_archive" name="archive" />
+    </intermediateThrowEvent>
+    <intermediateCatchEvent id="from_link" name="В архив">
+      <outgoing>from_link-archive</outgoing>
+      <linkEventDefinition id="linkEventDefinition_from_link" name="archive" />
+    </intermediateCatchEvent>
+    <manualTask id="archive" name="Сдать в архив">
+      <incoming>from_link-archive</incoming>
+      <outgoing>archive-end</outgoing>
+    </manualTask>
+    <endEvent id="end">
+      <incoming>archive-end</incoming>
+    </endEvent>
+    <boundaryEvent id="remind_timer" name="48 часов" cancelActivity="false" attachedToRef="collect">
+      <outgoing>remind_timer-remind</outgoing>
+      <timerEventDefinition id="timerEventDefinition_remind_timer">
+        <timeDuration>PT48H</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <sendTask id="remind" name="Напомнить">
+      <incoming>remind_timer-remind</incoming>
+      <outgoing>remind-remind_end</outgoing>
+    </sendTask>
+    <endEvent id="remind_end">
+      <incoming>remind-remind_end</incoming>
+    </endEvent>
+    <sequenceFlow id="start-collect" sourceRef="start" targetRef="collect" />
+    <sequenceFlow id="collect-check" sourceRef="collect" targetRef="check" />
+    <sequenceFlow id="check-approve" sourceRef="check" targetRef="approve" />
+    <sequenceFlow id="approve-wait_reply" sourceRef="approve" targetRef="wait_reply" />
+    <sequenceFlow id="wait_reply-go_archive" sourceRef="wait_reply" targetRef="go_archive" />
+    <sequenceFlow id="from_link-archive" sourceRef="from_link" targetRef="archive" />
+    <sequenceFlow id="archive-end" sourceRef="archive" targetRef="end" />
+    <sequenceFlow id="remind-remind_end" sourceRef="remind" targetRef="remind_end" />
+    <sequenceFlow id="remind_timer-remind" sourceRef="remind_timer" targetRef="remind" />
+  </process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Process_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_Process_1" bpmnElement="Process_1">
+      <bpmndi:BPMNShape id="BPMNShape_start" bpmnElement="start">
+        <dc:Bounds x="80" y="142" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="58" y="183" width="81" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_collect" bpmnElement="collect">
+        <dc:Bounds x="216" y="120" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_check" bpmnElement="check" isExpanded="true">
+        <dc:Bounds x="416" y="80" width="452" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_approve" bpmnElement="approve">
+        <dc:Bounds x="968" y="120" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_wait_reply" bpmnElement="wait_reply">
+        <dc:Bounds x="1168" y="142" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1149" y="183" width="74" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_go_archive" bpmnElement="go_archive">
+        <dc:Bounds x="1304" y="142" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1297" y="183" width="50" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_from_link" bpmnElement="from_link">
+        <dc:Bounds x="80" y="542" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="73" y="583" width="50" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_archive" bpmnElement="archive">
+        <dc:Bounds x="216" y="520" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_end" bpmnElement="end">
+        <dc:Bounds x="624" y="542" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_remind" bpmnElement="remind">
+        <dc:Bounds x="592" y="280" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_remind_end" bpmnElement="remind_end">
+        <dc:Bounds x="1000" y="302" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_remind_timer" bpmnElement="remind_timer">
+        <dc:Bounds x="248" y="182" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="198" y="223" width="57" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_start-collect" bpmnElement="start-collect">
+        <di:waypoint x="116" y="160" />
+        <di:waypoint x="216" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_collect-check" bpmnElement="collect-check">
+        <di:waypoint x="316" y="160" />
+        <di:waypoint x="416" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_check-approve" bpmnElement="check-approve">
+        <di:waypoint x="868" y="160" />
+        <di:waypoint x="968" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_approve-wait_reply" bpmnElement="approve-wait_reply">
+        <di:waypoint x="1068" y="160" />
+        <di:waypoint x="1168" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_wait_reply-go_archive" bpmnElement="wait_reply-go_archive">
+        <di:waypoint x="1204" y="160" />
+        <di:waypoint x="1304" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_from_link-archive" bpmnElement="from_link-archive">
+        <di:waypoint x="116" y="560" />
+        <di:waypoint x="216" y="560" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_archive-end" bpmnElement="archive-end">
+        <di:waypoint x="316" y="560" />
+        <di:waypoint x="624" y="560" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_remind-remind_end" bpmnElement="remind-remind_end">
+        <di:waypoint x="692" y="320" />
+        <di:waypoint x="1000" y="320" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_remind_timer-remind" bpmnElement="remind_timer-remind">
+        <di:waypoint x="266" y="218" />
+        <di:waypoint x="266" y="320" />
+        <di:waypoint x="592" y="320" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="BPMNShape_check_start" bpmnElement="check_start">
+        <dc:Bounds x="456" y="142" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_verify" bpmnElement="verify">
+        <dc:Bounds x="592" y="120" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_check_end" bpmnElement="check_end">
+        <dc:Bounds x="792" y="142" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_check_start-verify" bpmnElement="check_start-verify">
+        <di:waypoint x="492" y="160" />
+        <di:waypoint x="592" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_verify-check_end" bpmnElement="verify-check_end">
+        <di:waypoint x="692" y="160" />
+        <di:waypoint x="792" y="160" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_approve">
+    <bpmndi:BPMNPlane id="BPMNPlane_approve" bpmnElement="approve">
+      <bpmndi:BPMNShape id="BPMNShape_approve_start" bpmnElement="approve_start">
+        <dc:Bounds x="80" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_sign" bpmnElement="sign">
+        <dc:Bounds x="216" y="80" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_approve_end" bpmnElement="approve_end">
+        <dc:Bounds x="416" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_approve_start-sign" bpmnElement="approve_start-sign">
+        <di:waypoint x="116" y="120" />
+        <di:waypoint x="216" y="120" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_sign-approve_end" bpmnElement="sign-approve_end">
+        <di:waypoint x="316" y="120" />
+        <di:waypoint x="416" y="120" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>

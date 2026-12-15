@@ -1,0 +1,165 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="definitions_1" targetNamespace="https://bpmn-assistant.local/processes">
+  <collaboration id="Collaboration_1">
+    <participant id="company" name="Компания" processRef="company_process" />
+  </collaboration>
+  <process id="company_process" isExecutable="false">
+    <laneSet id="company_process_lanes">
+      <lane id="employee" name="Сотрудник">
+        <flowNodeRef>start</flowNodeRef>
+        <flowNodeRef>submit</flowNodeRef>
+      </lane>
+      <lane id="manager" name="Руководитель">
+        <flowNodeRef>review</flowNodeRef>
+        <flowNodeRef>approved</flowNodeRef>
+        <flowNodeRef>notify</flowNodeRef>
+        <flowNodeRef>end_rejected</flowNodeRef>
+      </lane>
+      <lane id="purchasing" name="Закупки">
+        <flowNodeRef>order</flowNodeRef>
+        <flowNodeRef>end_ok</flowNodeRef>
+      </lane>
+    </laneSet>
+    <startEvent id="start" name="Нужна закупка">
+      <outgoing>start-submit</outgoing>
+    </startEvent>
+    <userTask id="submit" name="Подать заявку">
+      <incoming>start-submit</incoming>
+      <outgoing>submit-review</outgoing>
+    </userTask>
+    <userTask id="review" name="Рассмотреть заявку">
+      <incoming>submit-review</incoming>
+      <outgoing>review-approved</outgoing>
+    </userTask>
+    <exclusiveGateway id="approved" name="Одобрено?" gatewayDirection="Diverging">
+      <incoming>review-approved</incoming>
+      <outgoing>approved-order</outgoing>
+      <outgoing>approved-notify</outgoing>
+    </exclusiveGateway>
+    <userTask id="order" name="Оформить заказ">
+      <incoming>approved-order</incoming>
+      <outgoing>order-end_ok</outgoing>
+    </userTask>
+    <endEvent id="end_ok" name="Заказ оформлен">
+      <incoming>order-end_ok</incoming>
+    </endEvent>
+    <sendTask id="notify" name="Уведомить сотрудника">
+      <incoming>approved-notify</incoming>
+      <outgoing>notify-end_rejected</outgoing>
+    </sendTask>
+    <endEvent id="end_rejected" name="Отказ">
+      <incoming>notify-end_rejected</incoming>
+    </endEvent>
+    <sequenceFlow id="start-submit" sourceRef="start" targetRef="submit" />
+    <sequenceFlow id="submit-review" sourceRef="submit" targetRef="review" />
+    <sequenceFlow id="review-approved" sourceRef="review" targetRef="approved" />
+    <sequenceFlow id="order-end_ok" sourceRef="order" targetRef="end_ok" />
+    <sequenceFlow id="approved-order" name="Да" sourceRef="approved" targetRef="order">
+      <conditionExpression xsi:type="tFormalExpression">Да</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="notify-end_rejected" sourceRef="notify" targetRef="end_rejected" />
+    <sequenceFlow id="approved-notify" name="Нет" sourceRef="approved" targetRef="notify">
+      <conditionExpression xsi:type="tFormalExpression">Нет</conditionExpression>
+    </sequenceFlow>
+    <textAnnotation id="note">
+      <text>Свыше 5000 € нужна виза финансов</text>
+    </textAnnotation>
+    <association id="note_link" associationDirection="None" sourceRef="review" targetRef="note" />
+  </process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Collaboration_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_Collaboration_1" bpmnElement="Collaboration_1">
+      <bpmndi:BPMNShape id="BPMNShape_company" bpmnElement="company" isHorizontal="true">
+        <dc:Bounds x="80" y="80" width="1032" height="880" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_employee" bpmnElement="employee" isHorizontal="true">
+        <dc:Bounds x="110" y="80" width="1002" height="240" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_manager" bpmnElement="manager" isHorizontal="true">
+        <dc:Bounds x="110" y="320" width="1002" height="400" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_purchasing" bpmnElement="purchasing" isHorizontal="true">
+        <dc:Bounds x="110" y="720" width="1002" height="240" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_start" bpmnElement="start">
+        <dc:Bounds x="150" y="182" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="142" y="223" width="53" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_submit" bpmnElement="submit">
+        <dc:Bounds x="286" y="160" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_review" bpmnElement="review">
+        <dc:Bounds x="486" y="400" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_approved" bpmnElement="approved" isMarkerVisible="true">
+        <dc:Bounds x="686" y="415" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="678" y="396" width="67" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_order" bpmnElement="order">
+        <dc:Bounds x="836" y="800" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_end_ok" bpmnElement="end_ok">
+        <dc:Bounds x="1036" y="822" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1024" y="863" width="60" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_notify" bpmnElement="notify">
+        <dc:Bounds x="836" y="560" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_end_rejected" bpmnElement="end_rejected">
+        <dc:Bounds x="1036" y="582" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1035" y="623" width="39" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_note" bpmnElement="note">
+        <dc:Bounds x="326" y="409" width="140" height="62" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_start-submit" bpmnElement="start-submit">
+        <di:waypoint x="186" y="200" />
+        <di:waypoint x="286" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_submit-review" bpmnElement="submit-review">
+        <di:waypoint x="386" y="200" />
+        <di:waypoint x="536" y="200" />
+        <di:waypoint x="536" y="400" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_review-approved" bpmnElement="review-approved">
+        <di:waypoint x="586" y="440" />
+        <di:waypoint x="686" y="440" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_order-end_ok" bpmnElement="order-end_ok">
+        <di:waypoint x="936" y="840" />
+        <di:waypoint x="1036" y="840" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_approved-order" bpmnElement="approved-order">
+        <di:waypoint x="711" y="465" />
+        <di:waypoint x="711" y="840" />
+        <di:waypoint x="836" y="840" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="717" y="733" width="18" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_approved-notify" bpmnElement="approved-notify">
+        <di:waypoint x="711" y="465" />
+        <di:waypoint x="711" y="600" />
+        <di:waypoint x="836" y="600" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="761" y="578" width="25" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_notify-end_rejected" bpmnElement="notify-end_rejected">
+        <di:waypoint x="936" y="600" />
+        <di:waypoint x="1036" y="600" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_note_link" bpmnElement="note_link">
+        <di:waypoint x="486" y="440" />
+        <di:waypoint x="466" y="440" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>

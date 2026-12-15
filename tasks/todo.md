@@ -9,13 +9,13 @@
 **Description:** Поставить окружение в клоне по README (`.venv`, `pip install -r requirements.txt`, `npm ci --ignore-scripts` в `layout/`) и зафиксировать, как сервер рисует схемы без данных до любых правок. Эталоны нужны для критерия 5 «JSON без данных даёт тот же `.bpmn`».
 
 **Acceptance criteria:**
-- [ ] `smoke_test.py` на нетронутом коде (`974192b` и раньше по коду - `ace9294`) даёт `RESULT: ALL PASSED`
-- [ ] Два прогона дают побайтно одинаковые `.bpmn` для `PURCHASE_RU`, `TWO_POOLS`, `ADVANCED`; если нет - сравнение по нормализованному XML, и способ нормализации записан в `tasks/plan.md`
-- [ ] Эталоны лежат в `tests/golden/*.bpmn`, а `smoke_test.py` сравнивает с ними свежую отрисовку этих трёх процессов
+- [x] `smoke_test.py` на нетронутом коде (`974192b` и раньше по коду - `ace9294`) даёт `RESULT: ALL PASSED`
+- [x] Два прогона дают побайтно одинаковые `.bpmn` для `PURCHASE_RU`, `TWO_POOLS`, `ADVANCED`; если нет - сравнение по нормализованному XML, и способ нормализации записан в `tasks/plan.md`
+- [x] Эталоны лежат в `tests/golden/*.bpmn`, а `smoke_test.py` сравнивает с ними свежую отрисовку этих трёх процессов
 
 **Verification:**
-- [ ] `.venv\Scripts\python.exe tests\smoke_test.py` - `RESULT: ALL PASSED`
-- [ ] Ручная порча одного эталона даёт падение новой проверки (затем вернуть)
+- [x] `.venv\Scripts\python.exe tests\smoke_test.py` - `RESULT: ALL PASSED`
+- [x] Ручная порча одного эталона даёт падение новой проверки (затем вернуть)
 
 **Dependencies:** None
 

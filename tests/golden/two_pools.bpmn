@@ -1,0 +1,99 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="definitions_1" targetNamespace="https://bpmn-assistant.local/processes">
+  <collaboration id="Collaboration_1">
+    <participant id="customer" name="Клиент" processRef="customer_process" />
+    <participant id="support" name="Поддержка" processRef="support_process" />
+    <messageFlow id="mf_request" name="Обращение" sourceRef="send_request" targetRef="receive_request" />
+  </collaboration>
+  <process id="customer_process" isExecutable="false">
+    <startEvent id="c_start">
+      <outgoing>c_start-send_request</outgoing>
+    </startEvent>
+    <sendTask id="send_request" name="Отправить обращение">
+      <incoming>c_start-send_request</incoming>
+      <outgoing>send_request-c_end</outgoing>
+    </sendTask>
+    <endEvent id="c_end">
+      <incoming>send_request-c_end</incoming>
+    </endEvent>
+    <sequenceFlow id="c_start-send_request" sourceRef="c_start" targetRef="send_request" />
+    <sequenceFlow id="send_request-c_end" sourceRef="send_request" targetRef="c_end" />
+  </process>
+  <process id="support_process" isExecutable="false">
+    <startEvent id="s_start">
+      <outgoing>s_start-receive_request</outgoing>
+    </startEvent>
+    <receiveTask id="receive_request" name="Получить обращение">
+      <incoming>s_start-receive_request</incoming>
+      <outgoing>receive_request-solve</outgoing>
+    </receiveTask>
+    <userTask id="solve" name="Решить проблему">
+      <incoming>receive_request-solve</incoming>
+      <outgoing>solve-s_end</outgoing>
+    </userTask>
+    <endEvent id="s_end">
+      <incoming>solve-s_end</incoming>
+    </endEvent>
+    <sequenceFlow id="s_start-receive_request" sourceRef="s_start" targetRef="receive_request" />
+    <sequenceFlow id="receive_request-solve" sourceRef="receive_request" targetRef="solve" />
+    <sequenceFlow id="solve-s_end" sourceRef="solve" targetRef="s_end" />
+  </process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Collaboration_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_Collaboration_1" bpmnElement="Collaboration_1">
+      <bpmndi:BPMNShape id="BPMNShape_customer" bpmnElement="customer" isHorizontal="true">
+        <dc:Bounds x="80" y="80" width="482" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_support" bpmnElement="support" isHorizontal="true">
+        <dc:Bounds x="80" y="320" width="682" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_mf_request" bpmnElement="mf_request">
+        <di:waypoint x="336" y="200" />
+        <di:waypoint x="336" y="360" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="341" y="273" width="67" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="BPMNShape_c_start" bpmnElement="c_start">
+        <dc:Bounds x="150" y="142" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_send_request" bpmnElement="send_request">
+        <dc:Bounds x="286" y="120" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_c_end" bpmnElement="c_end">
+        <dc:Bounds x="486" y="142" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_c_start-send_request" bpmnElement="c_start-send_request">
+        <di:waypoint x="186" y="160" />
+        <di:waypoint x="286" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_send_request-c_end" bpmnElement="send_request-c_end">
+        <di:waypoint x="386" y="160" />
+        <di:waypoint x="486" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="BPMNShape_s_start" bpmnElement="s_start">
+        <dc:Bounds x="150" y="382" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_receive_request" bpmnElement="receive_request">
+        <dc:Bounds x="286" y="360" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_solve" bpmnElement="solve">
+        <dc:Bounds x="486" y="360" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BPMNShape_s_end" bpmnElement="s_end">
+        <dc:Bounds x="686" y="382" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_s_start-receive_request" bpmnElement="s_start-receive_request">
+        <di:waypoint x="186" y="400" />
+        <di:waypoint x="286" y="400" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_receive_request-solve" bpmnElement="receive_request-solve">
+        <di:waypoint x="386" y="400" />
+        <di:waypoint x="486" y="400" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_solve-s_end" bpmnElement="solve-s_end">
+        <di:waypoint x="586" y="400" />
+        <di:waypoint x="686" y="400" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>

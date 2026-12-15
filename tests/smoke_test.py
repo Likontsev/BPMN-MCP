@@ -20,6 +20,8 @@ from mcp.client.stdio import StdioServerParameters
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
+# .bpmn of PURCHASE_RU, TWO_POOLS and ADVANCED as rendered before data objects were added.
+GOLDEN = ROOT / "tests" / "golden"
 
 PURCHASE_RU = {
     "process": [
@@ -131,6 +133,26 @@ def text_of(result) -> str:
     return "\n".join(getattr(c, "text", "") for c in result.content)
 
 
+def check_golden(fresh: str, name: str) -> None:
+    """Fresh .bpmn must equal tests/golden/<name> byte for byte.
+
+    The server always writes LF; a checkout with core.autocrlf may turn the golden into CRLF,
+    so only the golden side gets its line endings normalised.
+    """
+    golden = GOLDEN / name
+    if not golden.exists():
+        check(False, f"golden {name}: tests/golden/{name} is missing")
+        return
+    want = golden.read_bytes().replace(b"\r\n", b"\n")
+    got = Path(fresh).read_bytes()
+    diff = ""
+    if got != want:
+        pairs = zip(got.split(b"\n"), want.split(b"\n"))
+        line = next((i for i, (a, b) in enumerate(pairs, 1) if a != b), min(got.count(b"\n"), want.count(b"\n")) + 1)
+        diff = f" (first difference at line {line})"
+    check(got == want, f"golden {name}: fresh render equals tests/golden/{name}{diff}")
+
+
 async def main() -> None:
     out_dir = Path(tempfile.mkdtemp(prefix="bpmn-mcp-test-"))
     params = StdioServerParameters(
@@ -163,6 +185,7 @@ async def main() -> None:
             html = Path(data["html"]).read_text(encoding="utf-8")
             check("BpmnJS" in html and "Подать заявку" in html and "<\\/" in html, "purchase: html is self-contained with escaped XML")
             check(Path(data["bpmn"]).name == "закупка.bpmn", "purchase: relative path went to output dir")
+            check_golden(data["bpmn"], "purchase_ru.bpmn")
 
             # Round trip through sidecar json and through .bpmn
             imp_json = payload(await client.call_tool("bpmn_import", {"path": data["json"]}))
@@ -181,6 +204,7 @@ async def main() -> None:
             print("   ", json.dumps(data, ensure_ascii=False))
             check(data["elements"].get("messageFlow") == 1 and data["elements"].get("participant") == 2, "pools: 2 participants, 1 message flow")
             check(not data["warnings"], "pools: no missing DI")
+            check_golden(data["bpmn"], "two_pools.bpmn")
 
         # 2b. Subprocesses, boundary timer, timer start, loop marker, message and link events;
         #     process sent as a JSON string; file name with a dot.
@@ -191,6 +215,7 @@ async def main() -> None:
             print("   ", json.dumps(data, ensure_ascii=False))
             check(Path(data["bpmn"]).name == "advanced.v2.bpmn", "dotted name kept: advanced.v2.bpmn")
             check(not data["warnings"], "advanced: no layout warnings / missing DI")
+            check_golden(data["bpmn"], "advanced.bpmn")
             root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
             diagrams = [el for el in root.iter() if el.tag.endswith("}BPMNDiagram")]
             planes = [el.get("bpmnElement") for el in root.iter() if el.tag.endswith("}BPMNPlane")]
