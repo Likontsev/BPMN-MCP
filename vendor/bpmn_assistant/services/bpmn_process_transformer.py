@@ -1,6 +1,6 @@
 from typing import Optional
 
-from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DETAIL_FIELDS, is_link
+from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DATA_TYPES, DETAIL_FIELDS, is_link
 
 
 class BpmnProcessTransformer:
@@ -104,7 +104,7 @@ class BpmnProcessTransformer:
     def _transform(
         self, process: list[dict], parent_next_element_id: Optional[str] = None
     ) -> dict:
-        process = [item for item in process if item['type'] not in ARTIFACT_TYPES]
+        process = [item for item in process if item['type'] not in ARTIFACT_TYPES | DATA_TYPES]
         elements: list[dict] = []
         flows: list[dict] = []
 
@@ -258,6 +258,10 @@ class BpmnProcessTransformer:
             for field in DETAIL_FIELDS:
                 if element.get(field) is not None:
                     transformed_element[field] = element[field]
+            # Not in DETAIL_FIELDS: validate_element rejects those fields on non-events.
+            for field in ('data_inputs', 'data_outputs'):
+                if element.get(field):
+                    transformed_element[field] = element[field]
             if element['type'] == 'subProcess':
                 transformed_element['process'] = element['process']
                 transformed_element['expanded'] = element.get('expanded', True)
@@ -336,7 +340,7 @@ def _all_ids(process: list[dict]) -> list[str]:
 
 def _falls_through(path: list[dict]) -> bool:
     """Whether control can leave the end of this branch path towards the element after it."""
-    path = [item for item in path if item.get("type") not in ARTIFACT_TYPES]
+    path = [item for item in path if item.get("type") not in ARTIFACT_TYPES | DATA_TYPES]
     if not path:
         return True
     last = path[-1]

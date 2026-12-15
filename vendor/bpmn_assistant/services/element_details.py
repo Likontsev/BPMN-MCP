@@ -1,9 +1,12 @@
-"""XML details for events, task repetition, and text annotations."""
+"""XML details for events, task repetition, text annotations, and data objects."""
 
 import xml.etree.ElementTree as ET
 
 
 ARTIFACT_TYPES = {'textAnnotation', 'association'}
+# Data elements live at the top level of their scope, like annotations, but are not
+# allowed beside pools or in the collaboration.
+DATA_TYPES = {'dataObject'}
 REFERENCE_TYPES = {
     'signalEventDefinition': ('signal', 'signalRef', None),
     'errorEventDefinition': ('error', 'errorRef', 'errorCode'),
@@ -73,6 +76,37 @@ def write_artifacts(process_element, process):
                 'id': item['id'], 'sourceRef': item['source_ref'],
                 'targetRef': item['target_ref'], 'associationDirection': item.get('direction', 'None'),
             })
+
+
+def write_data_associations(element, node):
+    """Data links of an activity: a placeholder property as the input target, then inputs, then outputs."""
+    inputs, outputs = node.get('data_inputs') or [], node.get('data_outputs') or []
+    if inputs:
+        target = f"{node['id']}_data_target"
+        ET.SubElement(element, 'property', {'id': target, 'name': '__targetRef_placeholder'})
+        for source in inputs:
+            association = ET.SubElement(element, 'dataInputAssociation', {'id': f"{node['id']}_in_{source}"})
+            ET.SubElement(association, 'sourceRef').text = source
+            ET.SubElement(association, 'targetRef').text = target
+    for target in outputs:
+        association = ET.SubElement(element, 'dataOutputAssociation', {'id': f"{node['id']}_out_{target}"})
+        ET.SubElement(association, 'targetRef').text = target
+
+
+def write_data_objects(process_element, process):
+    for item in process:
+        if item['type'] == 'dataObject':
+            ET.SubElement(process_element, 'dataObjectReference', {
+                'id': item['id'], 'name': item['label'], 'dataObjectRef': f"{item['id']}_object",
+            })
+            ET.SubElement(process_element, 'dataObject', {'id': f"{item['id']}_object"})
+
+
+def data_ids(node):
+    """Derived XML ids of an activity's data links, reserved like event definition ids."""
+    inputs, outputs = node.get('data_inputs') or [], node.get('data_outputs') or []
+    return ([f"{node['id']}_data_target"] if inputs else []) + [f"{node['id']}_in_{i}" for i in inputs] + [
+        f"{node['id']}_out_{o}" for o in outputs]
 
 
 def read_artifacts(process):

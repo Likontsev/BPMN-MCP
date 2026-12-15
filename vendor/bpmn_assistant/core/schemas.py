@@ -60,6 +60,8 @@ class BPMNTask(BaseModel):
     lane_id: Optional[str] = None
     loop: Optional[Union[StandardLoop, MultiInstanceLoop]] = None
     boundary_events: List["BoundaryEvent"] = Field(default_factory=list)
+    data_inputs: Optional[List[str]] = None  # ids of data objects in the same scope
+    data_outputs: Optional[List[str]] = None
 
 
 class TimerDefinition(BaseModel):
@@ -91,6 +93,8 @@ class SubProcess(BaseModel):
     process: List["BPMNProcessItem"]
     expanded: bool = Field(default=True, strict=True)
     boundary_events: List[BoundaryEvent] = Field(default_factory=list)
+    data_inputs: Optional[List[str]] = None
+    data_outputs: Optional[List[str]] = None
 
 
 EventType = Literal["startEvent", "endEvent", "intermediateThrowEvent", "intermediateCatchEvent"]
@@ -221,7 +225,14 @@ class Association(BaseModel):
     direction: Literal['None', 'One', 'Both'] = 'None'
 
 
-BPMNProcessItem = Union[BPMNElement, TextAnnotation, Association]
+class DataObject(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    type: Literal['dataObject']
+    id: str = Field(min_length=1)
+    label: str
+
+
+BPMNProcessItem = Union[BPMNElement, TextAnnotation, Association, DataObject]
 
 
 class BPMNLane(BaseModel):

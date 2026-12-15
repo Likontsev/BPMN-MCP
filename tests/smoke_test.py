@@ -115,6 +115,33 @@ ADVANCED = {
     ]
 }
 
+# A task inside a gateway branch reads one data object and writes another; a task in an
+# expanded subprocess writes the subprocess's own data object.
+DATA_SIMPLE = {
+    "process": [
+        {"type": "startEvent", "id": "start", "label": "Заявка получена"},
+        {
+            "type": "exclusiveGateway", "id": "check_needed", "label": "Нужна проверка?", "has_join": True,
+            "branches": [
+                {"condition": "Да", "path": [
+                    {"type": "userTask", "id": "review", "label": "Проверить заявку",
+                     "data_inputs": ["request_doc"], "data_outputs": ["review_note"]},
+                ]},
+                {"condition": "Нет", "path": []},
+            ],
+        },
+        {"type": "subProcess", "id": "prepare", "label": "Подготовка", "process": [
+            {"type": "startEvent", "id": "sp_start"},
+            {"type": "task", "id": "draft", "label": "Составить черновик", "data_outputs": ["draft_doc"]},
+            {"type": "endEvent", "id": "sp_end"},
+            {"type": "dataObject", "id": "draft_doc", "label": "Черновик"},
+        ]},
+        {"type": "endEvent", "id": "end", "label": "Готово"},
+        {"type": "dataObject", "id": "request_doc", "label": "Заявка"},
+        {"type": "dataObject", "id": "review_note", "label": "Заключение"},
+    ]
+}
+
 failures: list[str] = []
 
 
@@ -232,6 +259,51 @@ async def main() -> None:
             imp = payload(await client.call_tool("bpmn_import", {"path": data["bpmn"]}))
             again = await client.call_tool("bpmn_render", {"process": imp["process"], "output_path": "advanced-roundtrip"})
             check(not again.is_error and payload(again)["elements"] == data["elements"], "advanced: .bpmn round trip keeps element counts")
+
+        # 2c. data: simple process. Data objects at the top of their scope, task links as
+        #     data_inputs / data_outputs; XML in the bpmn-js style with ids from tasks/plan.md.
+        res = await client.call_tool("bpmn_render", {"process": DATA_SIMPLE, "output_path": "data-simple"})
+        check(not res.is_error, "data: simple process renders: " + (text_of(res)[:400] if res.is_error else "ok"))
+        if not res.is_error:
+            data = payload(res)
+            print("   ", json.dumps(data, ensure_ascii=False))
+            check(not data["warnings"], f"data: simple process has no warnings {data['warnings']}")
+            counts = data["elements"]
+            check((counts.get("dataObjectReference"), counts.get("dataInputAssociation"), counts.get("dataOutputAssociation")) == (3, 1, 2),
+                  f"data: elements counts data objects and associations {counts}")
+            root = ET.fromstring(Path(data["bpmn"]).read_text(encoding="utf-8"))
+            parent = {child: el for el in root.iter() for child in el}
+            by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
+            def kind(el): return el.tag.rsplit("}", 1)[-1]
+            def ref_text(el, name): return next((c.text for c in el if kind(c) == name), None)
+            scope_of = {"request_doc": "Process_1", "review_note": "Process_1", "draft_doc": "prepare"}
+            label_of = {"request_doc": "Заявка", "review_note": "Заключение", "draft_doc": "Черновик"}
+            for ident, scope in scope_of.items():
+                ref, obj = by_id.get(ident), by_id.get(ident + "_object")
+                check(ref is not None and kind(ref) == "dataObjectReference" and ref.get("name") == label_of[ident]
+                      and ref.get("dataObjectRef") == ident + "_object" and parent[ref].get("id") == scope,
+                      f"data: dataObjectReference {ident} with name and dataObjectRef in {scope}")
+                check(obj is not None and kind(obj) == "dataObject" and parent[obj].get("id") == scope,
+                      f"data: dataObject {ident}_object beside its reference in {scope}")
+            prop = by_id.get("review_data_target")
+            check(prop is not None and kind(prop) == "property" and prop.get("name") == "__targetRef_placeholder"
+                  and parent[prop].get("id") == "review", "data: review has property review_data_target __targetRef_placeholder")
+            inp = by_id.get("review_in_request_doc")
+            check(inp is not None and kind(inp) == "dataInputAssociation" and parent[inp].get("id") == "review"
+                  and ref_text(inp, "sourceRef") == "request_doc" and ref_text(inp, "targetRef") == "review_data_target",
+                  "data: dataInputAssociation review_in_request_doc inside review")
+            for owner, target in (("review", "review_note"), ("draft", "draft_doc")):
+                out = by_id.get(f"{owner}_out_{target}")
+                check(out is not None and kind(out) == "dataOutputAssociation" and parent[out].get("id") == owner
+                      and ref_text(out, "targetRef") == target and ref_text(out, "sourceRef") is None,
+                      f"data: dataOutputAssociation {owner}_out_{target} inside {owner}")
+            check(by_id.get("draft_data_target") is None, "data: no placeholder property on a task without data_inputs")
+            shapes = {el.get("bpmnElement") for el in root.iter() if kind(el) == "BPMNShape"}
+            edges = {el.get("bpmnElement") for el in root.iter() if kind(el) == "BPMNEdge"}
+            visible = set(scope_of)
+            links = {"review_in_request_doc", "review_out_review_note", "draft_out_draft_doc"}
+            check(visible <= shapes and links <= edges and not {i + "_object" for i in visible} & shapes,
+                  f"data: DI for visible data elements (missing shapes {sorted(visible - shapes)}, edges {sorted(links - edges)})")
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})

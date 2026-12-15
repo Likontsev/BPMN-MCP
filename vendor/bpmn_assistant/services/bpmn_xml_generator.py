@@ -5,7 +5,9 @@ from bpmn_assistant.config import logger
 from bpmn_assistant.services.bpmn_process_transformer import BpmnProcessTransformer
 from bpmn_assistant.services.pools import has_pools
 from bpmn_assistant.services.validate_bpmn import validate_bpmn, validate_pools
-from bpmn_assistant.services.element_details import ARTIFACT_TYPES, write_artifacts, write_event_details, write_loop
+from bpmn_assistant.services.element_details import (
+    ARTIFACT_TYPES, write_artifacts, write_data_associations, write_data_objects, write_event_details, write_loop,
+)
 
 
 class BpmnXmlGenerator:
@@ -95,6 +97,8 @@ class BpmnXmlGenerator:
                 event_def_elem = ET.SubElement(elem, event_def_type)
                 event_def_elem.set("id", f"{event_def_type}_{element['id']}")
                 write_event_details(event_def_elem, element, root)
+            # BPMN XSD order inside an activity: property, data associations, then the loop marker.
+            write_data_associations(elem, element)
             if element.get('loop'):
                 write_loop(elem, element['loop'])
             if element['type'] == 'subProcess':
@@ -124,6 +128,8 @@ class BpmnXmlGenerator:
                     expression.set("xsi:type", "tFormalExpression")
                     expression.text = flow["condition"]
 
+        # Data objects are flow elements, so they precede the artifacts.
+        write_data_objects(process_element, process)
         write_artifacts(process_element, process)
 
     def _write_subprocess_di(self, root, plane_id='Process_1'):

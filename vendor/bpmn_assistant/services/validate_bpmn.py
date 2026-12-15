@@ -2,11 +2,11 @@ from pydantic import ValidationError
 
 from bpmn_assistant.core.enums import BPMNElementType
 from bpmn_assistant.core.schemas import (
-    Association, BPMNEvent, BPMNPool, BPMNTask, ExclusiveGateway,
+    Association, BPMNEvent, BPMNPool, BPMNTask, DataObject, ExclusiveGateway,
     InclusiveGateway, ParallelGateway, TextAnnotation,
     SubProcess, BoundaryEvent, TimerDefinition,
 )
-from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DETAIL_FIELDS, REFERENCE_TYPES, is_link
+from bpmn_assistant.services.element_details import ARTIFACT_TYPES, DATA_TYPES, DETAIL_FIELDS, REFERENCE_TYPES, is_link
 from bpmn_assistant.services.bpmn_process_transformer import BpmnProcessTransformer
 from bpmn_assistant.services.pools import has_pools
 
@@ -85,7 +85,7 @@ def validate_element(element: dict) -> None:
     elif "type" not in element:
         raise ValueError(f"Element is missing a type: {element}")
 
-    supported_elements = [e.value for e in BPMNElementType] + list(ARTIFACT_TYPES)
+    supported_elements = [e.value for e in BPMNElementType] + list(ARTIFACT_TYPES) + list(DATA_TYPES)
 
     if element["type"] not in supported_elements:
         raise ValueError(
@@ -113,6 +113,8 @@ def validate_element(element: dict) -> None:
         TextAnnotation.model_validate(element)
     elif element['type'] == 'association':
         Association.model_validate(element)
+    elif element['type'] == 'dataObject':
+        DataObject.model_validate(element)
     elif element['type'].endswith('Event'):
         BPMNEvent.model_validate(element)
         _validate_event(element)
@@ -143,6 +145,9 @@ def validate_element(element: dict) -> None:
         element.get(field) is not None for field in ('eventDefinition', *DETAIL_FIELDS[1:])
     ):
         raise ValueError('Event details belong on events.')
+    if (element.get('data_inputs') or element.get('data_outputs')) and element['type'] != 'subProcess' \
+            and not element['type'].lower().endswith('task'):
+        raise ValueError(f"data_inputs and data_outputs belong on tasks and subprocesses, not on '{element['id']}'.")
 
 
 def _validate_event(element):
@@ -203,6 +208,13 @@ def validate_details(process):
         if identifier in seen or identifier in ('definitions_1', 'Process_1', 'Collaboration_1'):
             raise ValueError(f'Duplicate BPMN ID: {identifier}')
     validate_associations(artifacts, set(nodes))
+    data = {item['id'] for item in process if item['type'] in DATA_TYPES}
+    for node in nodes.values():
+        for field in ('data_inputs', 'data_outputs'):
+            for reference in node.get(field) or []:
+                if reference not in data:
+                    raise ValueError(f"{field} of '{node['id']}' refers to '{reference}', which is not a data object "
+                                     "at the top level of the same process or subprocess.")
     links = {}
     for node in nodes.values():
         if node.get('activity_ref'):
