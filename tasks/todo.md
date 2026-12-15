@@ -109,7 +109,7 @@
 
 **Acceptance criteria:**
 - [ ] Каждый случай даёт `ToolError` с текстом, где назван id: ссылка `data_inputs` на несуществующий id; `dataObject` внутри ветки; `data_outputs` у события; повтор id (в том числе совпадение с производным id вроде `<id>_object`); ссылка на данные другого пула; ссылка `data_inputs` на задачу, а не на данные
-- [ ] `textAnnotation` с `association` к `dataObject` рисуется без ошибок
+- [ ] `association` между `textAnnotation` и `dataObject` / `dataStore` (в обе стороны) даёт `ToolError` с прямым текстом: аннотации к данным пока не поддерживаются, назван id ассоциации (решение в `tasks/plan.md`, «Аннотации к данным - отложены»)
 - [ ] Эталоны задачи 1 совпадают
 
 **Verification:**
