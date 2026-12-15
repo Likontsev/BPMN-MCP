@@ -720,6 +720,88 @@ async def main() -> None:
                   and stores == [{"type": "dataStore", "id": "registry", "label": "Реестр заявок"}],
                   f"data: round trip: an unnamed reference takes the dataStore name {stores or text_of(imp)[:300]}")
 
+        # 2l. data: import of files from bpmn-js / Camunda Modeler (criterion 3). Ids are the
+        #     editor's, not ours; data, data stores and task links come through, warnings is empty.
+        #     The section 4 loop renders these fixtures too.
+        imp = await client.call_tool("bpmn_import", {"path": str(FIXTURES / "data_simple.bpmn")})
+        got = None if imp.is_error else payload(imp)
+        check(got is not None and got["warnings"] == [] and data_view(got["process"]) == {
+            "data": {"process": [("dataObject", "DataObjectReference_1abc", "Order"),
+                                 ("dataStore", "DataStoreReference_0p2v7nq", "CRM"),
+                                 # no name on the reference or the dataObject: the label stays empty and renders
+                                 ("dataObject", "DataObjectReference_0k9w2xe", "")]},
+            "links": {"Activity_0o5d60h": (["DataObjectReference_1abc"], ["DataStoreReference_0p2v7nq"]),
+                      "Activity_01dwvnb": (["DataStoreReference_0p2v7nq"], ["DataObjectReference_0k9w2xe"])}},
+              "data: import data_simple.bpmn reads data, store and task links, warnings empty "
+              + (text_of(imp)[:300] if imp.is_error else str((got["warnings"], data_view(got["process"])))))
+        imp = await client.call_tool("bpmn_import", {"path": str(FIXTURES / "data_pool_lanes.bpmn")})
+        got = None if imp.is_error else payload(imp)
+        check(got is not None and got["warnings"] == [] and data_view(got["process"]) == {
+            "data": {"Participant_0d7x3kp": [("dataObject", "DataObjectReference_0a7f2tb", "Order"),
+                                             ("dataStore", "DataStoreReference_1s9d4kw", "Stock DB"),
+                                             ("dataObject", "DataObjectReference_1w3e6ry", "Pick list")]},
+            "links": {"Activity_1r0u2vy": (["DataObjectReference_0a7f2tb"], []),
+                      "Activity_1t5g8hc": (["DataStoreReference_1s9d4kw"], ["DataObjectReference_1w3e6ry"]),
+                      "Activity_0e9n1pr": ([], ["DataObjectReference_0a7f2tb"])}},
+              "data: import data_pool_lanes.bpmn reads data, store and task links in the pool, warnings empty "
+              + (text_of(imp)[:300] if imp.is_error else str((got["warnings"], data_view(got["process"])))))
+
+        # What the format cannot express is skipped, one line each in warnings, and the import goes on.
+        # Each line names the skipped item first (its id is the first fixture id in the line), then where it was.
+        unsupported = FIXTURES / "data_unsupported.bpmn"
+        fixture_ids = set(re.findall(r'\bid="([^"]+)"', unsupported.read_text(encoding="utf-8")))
+        skipped = {  # skipped item -> other ids its line must name
+            "DataState_0ok3r8x": {"DataObjectReference_1ap4v9z"},            # dataState of a data object
+            "DataObjectReference_0rq7s2c": {"DataObject_1h4c9xv"},           # isCollection of its dataObject
+            "DataOutputAssociation_0ev3nt1": {"StartEvent_1"},               # data link of an event
+            "DataInput_0cu5t1m": set(),                                      # dataInput of the process
+            "DataInputAssociation_1ci8w4r": {"Activity_0hd8k2w", "DataInput_0cu5t1m"},  # task link to it
+            "Association_0sk1p5d": {"DataInput_0cu5t1m"},                    # annotation on the skipped dataInput
+            "Association_1dt2a7m": {"DataObjectReference_1ap4v9z"},          # annotation on data (deferred)
+        }
+
+        def first_id(line):
+            found = [(m.start(), m.group()) for m in re.finditer(r"[\w-]+", line) if m.group() in fixture_ids]
+            return min(found)[1] if found else None
+
+        def check_skips(name, imp):
+            got = None if imp.is_error else payload(imp)
+            if got is None:
+                check(False, f"data: import {name} goes through: {text_of(imp)[:300]}")
+                return None
+            lines = got["warnings"]
+            by_item = {}
+            for line in lines:
+                by_item.setdefault(first_id(line), []).append(line)
+            check(len(lines) == len(skipped) and all(
+                len(by_item.get(item, [])) == 1 and all(other in by_item[item][0] for other in others)
+                for item, others in skipped.items()),
+                f"data: import {name} names each skip once with its ids: {lines}")
+            check(data_view(got["process"])["links"] == {
+                "Activity_0hd8k2w": (["DataObjectReference_0rq7s2c"], ["DataObjectReference_1ap4v9z"])}
+                and [i for i in data_view(got["process"])["data"].values()] == [[
+                    ("dataObject", "DataObjectReference_0rq7s2c", "Request"),
+                    ("dataObject", "DataObjectReference_1ap4v9z", "Approval")]],
+                f"data: import {name} keeps both data objects and the task's own links {data_view(got['process'])}")
+            return got
+
+        got = check_skips("data_unsupported.bpmn (pool)", await client.call_tool("bpmn_import", {"path": str(unsupported)}))
+        if got is not None:
+            items = got["process"][0]["process"]
+            check(sorted(i["id"] for i in items if i["type"] in ("textAnnotation", "association")) == [
+                "Association_0nk7d3f", "TextAnnotation_0dt6x3q", "TextAnnotation_0ok2c4n", "TextAnnotation_1in9p0t"],
+                f"data: import data_unsupported.bpmn keeps the annotations and the task's association {items}")
+        # The same file without the pool is a simple process, where these items used to vanish silently.
+        flat = out_dir / "data_unsupported_no_pool.bpmn"
+        flat.write_text(re.sub(r"<bpmn:collaboration .*?</bpmn:collaboration>", "", unsupported.read_text(encoding="utf-8"),
+                               flags=re.S), encoding="utf-8")
+        got = check_skips("data_unsupported.bpmn without the pool", await client.call_tool("bpmn_import", {"path": str(flat)}))
+        if got is not None:
+            res = await client.call_tool("bpmn_render", {"process": got["process"], "output_path": "data-unsupported-no-pool"})
+            check(not res.is_error and not payload(res)["warnings"],
+                  "data: data_unsupported.bpmn without the pool renders after import "
+                  + (text_of(res)[:300] if res.is_error else str(payload(res)["warnings"])))
+
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
         check(bad.is_error and "Invalid process JSON" in text_of(bad), "invalid process -> tool error: " + text_of(bad)[:200])
@@ -891,8 +973,10 @@ async def main() -> None:
                 check(fixture.stem in EXPECTED_REFUSALS, f"fixture {fixture.name}: import refused ({text_of(imp)[:120]})")
                 continue
             res = await client.call_tool("bpmn_render", {"process": payload(imp)["process"], "output_path": f"fixtures/{fixture.stem}"})
-            ok = not res.is_error and not payload(res)["warnings"]
-            check(ok, f"fixture {fixture.name}: " + ("ok" if ok else (text_of(res)[:200] if res.is_error else str(payload(res)["warnings"]))))
+            # only data_unsupported has things the format cannot express (section 2l checks them)
+            skips = payload(imp)["warnings"] if fixture.stem != "data_unsupported" else []
+            ok = not res.is_error and not payload(res)["warnings"] and not skips
+            check(ok, f"fixture {fixture.name}: " + ("ok" if ok else (text_of(res)[:200] if res.is_error else str(payload(res)["warnings"] or skips))))
 
     print(f"\noutput: {out_dir}")
     print("RESULT:", "ALL PASSED" if not failures else f"{len(failures)} FAILED")

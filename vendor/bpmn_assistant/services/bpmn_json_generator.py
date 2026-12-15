@@ -23,6 +23,9 @@ class BpmnJsonGenerator:
         self.preserve_pool_metadata = False
         self.node_lanes: dict[str, str] = {}
         self.root = None
+        # what the import skipped because the format cannot express it, one line each;
+        # generators of pools and subprocesses share the list of the top one
+        self.warnings: list[str] = []
 
     def _find_process_element(self, root: ET.Element) -> ET.Element:
         for elem in root.iter():
@@ -71,10 +74,68 @@ class BpmnJsonGenerator:
                 + ', '.join(missing)
             )
         # data references are flow elements: the file has them before the artifacts
+        self._skip_unsupported_data(process_element)
         self.process.extend(read_data_objects(process_element, self.root))
-        self.process.extend(read_artifacts(process_element))
+        self.process.extend(self._read_artifacts(process_element))
         validate_bpmn(self.process)
         return self.process
+
+    def _skip_unsupported_data(self, scope):
+        """Data states, collections, and process inputs and outputs of a scope: named in warnings, not imported."""
+        for child in scope:
+            kind = child.tag.split('}')[-1]
+            if kind in DATA_REFERENCES:
+                what = 'data object' if kind == 'dataObjectReference' else 'data store'
+                for state in child.findall('{*}dataState'):
+                    self.warnings.append(f"Skipped dataState {_described(state)} of {what} {child.get('id')}: "
+                                         'data states are not supported.')
+                definition = next((element for element in self.root.iter() if element.get('id') == child.get('dataObjectRef')
+                                   and element.tag.split('}')[-1] == 'dataObject'), None)
+                if definition is not None and definition.get('isCollection') in ('true', '1'):
+                    self.warnings.append(f"Skipped the collection marker of data object {child.get('id')} "
+                                         f"(dataObject {definition.get('id')}): collections are not supported.")
+            elif kind == 'ioSpecification':
+                for item in child:
+                    item_kind = item.tag.split('}')[-1]
+                    if item_kind in ('dataInput', 'dataOutput'):
+                        self.warnings.append(f'Skipped process {item_kind} {_described(item)}: '
+                                             'process inputs and outputs are not supported.')
+
+    def _skip_data_links(self, element, kind, scope_data):
+        """Data links the format cannot express: those of events, and those to anything but data of the same scope."""
+        activity = kind == 'subProcess' or kind.lower().endswith('task')
+        for child in element:
+            link_kind = child.tag.split('}')[-1]
+            if link_kind not in ('dataInputAssociation', 'dataOutputAssociation'):
+                continue
+            if not activity:
+                self.warnings.append(f"Skipped data link {child.get('id')} of {kind} {element.get('id')}: "
+                                     'data links of events are not supported.')
+                continue
+            end = 'sourceRef' if link_kind == 'dataInputAssociation' else 'targetRef'
+            outside = [identifier for identifier in ((reference.text or '').strip() for reference in child.findall(f'{{*}}{end}'))
+                       if identifier not in scope_data]
+            if outside:
+                self.warnings.append(f"Skipped data link {child.get('id')} of {element.get('id')}: {', '.join(outside)} "
+                                     'is not a data object or data store of the same scope.')
+
+    def _read_artifacts(self, scope):
+        """Annotations and associations of a scope. An association to data is skipped with a warning:
+        annotations on data are deferred (tasks/plan.md), and process inputs and outputs are not imported."""
+        data = {element.get('id'): element.tag.split('}')[-1] for element in self.root.iter()
+                if element.tag.split('}')[-1] in (*DATA_REFERENCES, 'dataInput', 'dataOutput')}
+        artifacts = []
+        for item in read_artifacts(scope):
+            linked = next((end for end in (item.get('source_ref'), item.get('target_ref')) if end in data), None)
+            if item['type'] != 'association' or linked is None:
+                artifacts.append(item)
+            elif data[linked] in DATA_REFERENCES:
+                self.warnings.append(f"Skipped association {item['id']}: annotations on data objects and data stores "
+                                     f'are not supported yet ({linked}).')
+            else:
+                self.warnings.append(f"Skipped association {item['id']}: it connects to {data[linked]} {linked}, "
+                                     'which the import skips.')
+        return artifacts
 
     def _read_pools(self, participants, processes, ns, message_flows):
 
@@ -101,6 +162,7 @@ class BpmnJsonGenerator:
             if process_element is not None:
                 generator = BpmnJsonGenerator()
                 generator.root = self.root
+                generator.warnings = self.warnings
                 generator.preserve_pool_metadata = True
                 for lane in process_element.findall('./b:laneSet/b:lane', ns):
                     if lane.find('b:childLaneSet', ns) is not None:
@@ -126,10 +188,12 @@ class BpmnJsonGenerator:
                 missing = sorted(set(generator.elements) - emitted)
                 if missing:
                     raise ValueError('The pool contains disconnected or unsupported process structure: ' + ', '.join(missing))
+                self._skip_unsupported_data(process_element)
                 pool['process'].extend(read_data_objects(process_element, self.root))
-                pool['process'].extend(read_artifacts(process_element))
+                pool['process'].extend(self._read_artifacts(process_element))
+                # ioSpecification: process inputs and outputs, named in warnings
                 allowed = {element.value for element in BPMNElementType} | ARTIFACT_TYPES | DATA_XML_TAGS | {
-                    'sequenceFlow', 'laneSet', 'documentation'}
+                    'sequenceFlow', 'laneSet', 'documentation', 'ioSpecification'}
                 if any(child.tag.split('}')[-1] not in allowed for child in process_element):
                     raise ValueError('The pool contains unsupported BPMN elements.')
             pools.append(pool)
@@ -150,7 +214,7 @@ class BpmnJsonGenerator:
             })
         collaboration = self.root.find('{*}collaboration')
         if collaboration is not None:
-            pools.extend(read_artifacts(collaboration))
+            pools.extend(self._read_artifacts(collaboration))
         validate_pools(pools)
         return pools
 
@@ -219,13 +283,15 @@ class BpmnJsonGenerator:
             raise ValueError('Unsupported embedded subprocess content (including nested lanes or loop markers).')
         generator = BpmnJsonGenerator()
         generator.root = self.root
+        generator.warnings = self.warnings
         generator.preserve_pool_metadata = True
         generator._get_elements_and_flows(element)
         if sum(node['type'] == 'startEvent' for node in generator.elements.values()) != 1:
             raise ValueError('Embedded subprocesses require exactly one start event.')
         generator._build_process_structure()
+        generator._skip_unsupported_data(element)
         generator.process.extend(read_data_objects(element, self.root))
-        generator.process.extend(read_artifacts(element))
+        generator.process.extend(generator._read_artifacts(element))
         graph = BpmnProcessTransformer().transform(generator.process)
         if {node['id'] for node in graph['elements']} != set(generator.elements) or {
             (flow['sourceRef'], flow['targetRef']) for flow in graph['flows']
@@ -736,6 +802,7 @@ class BpmnJsonGenerator:
                         self.elements[elem_id]["default_flow"] = default_flow
 
                 read_details(elem, self.elements[elem_id], self.root)
+                self._skip_data_links(elem, tag, scope_data)
                 if tag == 'subProcess' or tag.lower().endswith('task'):
                     read_data_links(elem, self.elements[elem_id], scope_data)
                 if tag == 'subProcess':
@@ -791,3 +858,8 @@ class BpmnJsonGenerator:
                     break
             else:
                 return
+
+
+def _described(element):
+    """'name' (id) of an XML element, or just its id when it has no name."""
+    return f"'{element.get('name')}' ({element.get('id')})" if element.get('name') else element.get('id')

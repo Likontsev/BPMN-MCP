@@ -336,6 +336,8 @@ def bpmn_import(path: str) -> dict[str, Any]:
     if not file.is_file():
         raise ToolError(f"File not found: {file}")
     text = file.read_text(encoding="utf-8-sig")
+    # what the import could not express; always present, empty when nothing was skipped
+    warnings: list[str] = []
     if file.suffix.lower() == ".json":
         try:
             elements = _normalize_process(json.loads(text))
@@ -343,13 +345,14 @@ def bpmn_import(path: str) -> dict[str, Any]:
             raise ToolError(f"Not valid JSON: {exc}") from exc
         source = "sidecar json"
     else:
+        generator = BpmnJsonGenerator()
         try:
-            elements = BpmnJsonGenerator().create_bpmn_json(text)
+            elements = generator.create_bpmn_json(text)
         except Exception as exc:
             raise ToolError(f"Cannot convert this BPMN to JSON: {type(exc).__name__}: {exc}") from exc
+        warnings = generator.warnings
         source = "converted from BPMN XML"
-    # what the import could not express; always present, empty when nothing was skipped
-    return {"path": str(file), "source": source, "process": elements, "warnings": []}
+    return {"path": str(file), "source": source, "process": elements, "warnings": warnings}
 
 
 if __name__ == "__main__":
