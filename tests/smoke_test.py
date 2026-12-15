@@ -708,6 +708,17 @@ async def main() -> None:
             check(not again.is_error and payload(again)["elements"] == data["elements"],
                   f"data: round trip {name}: re-render keeps element counts "
                   + (text_of(again)[:300] if again.is_error else f"{payload(again)['elements']} vs {data['elements']}"))
+        # A reference without a name takes the label from its dataStore in definitions.
+        store_render = next((data for name, _, data in data_renders if name == "store in simple process"), None)
+        if store_render is not None:
+            unnamed = Path(store_render["bpmn"]).with_name("data-store-unnamed-ref.bpmn")
+            unnamed.write_text(Path(store_render["bpmn"]).read_text(encoding="utf-8").replace(
+                'id="registry" name="Реестр заявок" ', 'id="registry" '), encoding="utf-8")
+            imp = await client.call_tool("bpmn_import", {"path": str(unnamed)})
+            stores = [] if imp.is_error else [i for i in payload(imp)["process"] if i.get("id") == "registry"]
+            check("Реестр заявок" not in Path(unnamed).read_text(encoding="utf-8").split("<dataStoreReference")[1].split(">")[0]
+                  and stores == [{"type": "dataStore", "id": "registry", "label": "Реестр заявок"}],
+                  f"data: round trip: an unnamed reference takes the dataStore name {stores or text_of(imp)[:300]}")
 
         # 3. Invalid input returns a readable error.
         bad = await client.call_tool("bpmn_render", {"process": [{"type": "task", "id": "a", "label": "x"}], "output_path": "bad"})
