@@ -56,7 +56,7 @@ flowchart LR
 - [x] Критерии спецификации 1, 4, 5 выполнены, `smoke_test.py` - `RESULT: ALL PASSED`
 
 ### Phase 3: Импорт
-- [ ] Task 6: Круговой импорт своих `.json` и `.bpmn`
+- [x] Task 6: Круговой импорт своих `.json` и `.bpmn`
 - [ ] Task 7: Импорт чужих `.bpmn` и поле `warnings`
 
 ### Checkpoint: Импорт
