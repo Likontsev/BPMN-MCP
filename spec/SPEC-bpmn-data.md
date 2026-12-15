@@ -99,7 +99,9 @@ sequenceDiagram
       S-->>C: ToolError "Auto-layout failed"
     else раскладка готова
       L-->>S: XML с DI
-      S-->>C: файлы, elements, warnings
+      S->>S: reduce_crossings, place_data (данные с чужих рёбер)
+      S->>S: bpmn_lint, drawing_problems
+      S-->>C: файлы, elements, warnings (в том числе "drawing: ...")
     end
   end
 ```
@@ -143,9 +145,43 @@ classDiagram
     id
     label
   }
+  class SubProcess {
+    type = "subProcess"
+    id
+    label
+    process
+    data_inputs: id[]
+    data_outputs: id[]
+  }
   Task --> DataObject : data_inputs / data_outputs
   Task --> DataStore : data_inputs / data_outputs
+  SubProcess --> DataObject : data_inputs / data_outputs
+  SubProcess --> DataStore : data_inputs / data_outputs
 ```
+
+Ссылки идут только на данные той же области; у подпроцесса это область, где он стоит, а его задачи ссылаются на данные внутри него.
+
+### Поток данных и граница доверия
+
+```mermaid
+flowchart LR
+  subgraph untrusted["Недоверенная зона: файл из чужого редактора"]
+    file[("чужой .bpmn")]
+  end
+  subgraph server["Сервер bpmn (локально)"]
+    parse["bpmn_json_generator: ET.fromstring (без внешних сущностей)"]
+    skip["_skip_unsupported_data, _skip_data_links: пропуски в warnings, имена в кавычках, до 80 символов"]
+    out["ответ bpmn_import: process, warnings"]
+  end
+  subgraph llm["Контекст Claude"]
+    ctx["JSON процесса и строки warnings"]
+  end
+  file -->|"путь от пользователя"| parse
+  parse --> skip --> out
+  out -->|"тексты из файла: label, имена в warnings"| ctx
+```
+
+Тексты из чужого файла (метки элементов и имена в `warnings`) попадают в контекст модели как данные, а не как инструкции; имена в `warnings` выводятся в кавычках и обрезаются до 80 символов. Канал меток `label` существовал и до изменения.
 
 ## Business Processes (BPMN)
 
@@ -174,7 +210,12 @@ None: модуль меняет формат инструмента рисова
 - Объекты данных внутри веток и ссылки на данные другой области.
 - Своя раскладка данных, если `bpmn-auto-layout` с ними не справится: тогда отдельная дельта-спецификация.
 - Поле `warnings` для других потерь импорта, кроме данных.
+- Ускорение импорта больших файлов: поиск определений обходит всё дерево для каждой ссылки (2000 ссылок - около 1,25 с), нужен общий индекс по id.
+- Кавычки и обрезка текста из файла в сообщениях `ToolError` импорта (сейчас только в `warnings`).
+- `flowNodeRef` дорожки на хранилище из `definitions` или на данные вложенного подпроцесса по-прежнему валит импорт; ссылки на данные верхнего уровня пула пропускаются.
+- Подпись хранилища в bpmn-js может наезжать на значок: подпись рисует просмотрщик шире рамки DI.
+- Пустой `label` у данных принимается (нужен импорту безымянных ссылок bpmn-js); запрет пустой метки в `bpmn_render` - отдельное решение.
 
 ## Open Questions
 
-1. Если прототип покажет, что `bpmn-auto-layout` 2.0.0-alpha.2 не размещает связи задач с данными, что делаем: (а) ищем другую версию пакета, (б) пишем простую раскладку данных в Python (объект под задачей, хранилище над пулом), (в) откладываем модуль? Решение понадобится только при неудачном прототипе.
+1. Закрыт. Прототип (задача 2) показал, что пакет размещает данные; найденные ошибки пакета закрыты патчем (задача 3b) и доводкой `place_data` (задача 8).
