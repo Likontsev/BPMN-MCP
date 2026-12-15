@@ -207,7 +207,7 @@
 
 ## Checkpoint: Complete
 
-- [ ] Все 7 критериев спецификации и Definition of Done выполнены
-- [ ] Ревью `sdd:sdd-reviewer` по `ace9294..HEAD`; Critical и required закрыты, Optional и Nit исправлены или записаны в Out of Scope
-- [ ] `spec/SPEC-bpmn-data.md` - `Status: implemented`
+- [x] Все 7 критериев спецификации и Definition of Done выполнены
+- [x] Ревью `sdd:sdd-reviewer` по `ace9294..HEAD`; Critical и required закрыты, Optional и Nit исправлены или записаны в Out of Scope
+- [x] `spec/SPEC-bpmn-data.md` - `Status: implemented`
 - [ ] Спросить пользователя: перенаправить регистрацию сервера `bpmn` на клон и пушить ли в `Likontsev/BPMN-MCP`

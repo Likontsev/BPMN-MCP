@@ -69,9 +69,9 @@ flowchart LR
 - [x] Task 9: Описание формата и README
 
 ### Checkpoint: Complete
-- [ ] Все 7 критериев спецификации выполнены, Definition of Done выполнен
-- [ ] Ревью `sdd:sdd-reviewer` по диффу `ace9294..HEAD`, Critical и required закрыты
-- [ ] `spec/SPEC-bpmn-data.md` - `Status: implemented`
+- [x] Все 7 критериев спецификации выполнены, Definition of Done выполнен
+- [x] Ревью `sdd:sdd-reviewer` по диффу `ace9294..HEAD`, Critical и required закрыты (2 раунда, Approve на 55b99e6)
+- [x] `spec/SPEC-bpmn-data.md` - `Status: implemented`
 - [ ] Спросить пользователя: перенаправить регистрацию сервера `bpmn` на клон (нужно модулю `process-spec`) и пушить ли в `Likontsev/BPMN-MCP`
 
 ## Risks and Mitigations
