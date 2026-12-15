@@ -40,10 +40,37 @@
       <bpmn:dataState id="DataState_0ok3r8x" name="approved" />
     </bpmn:dataObjectReference>
     <bpmn:dataObject id="DataObject_0y5b2lm" />
-    <bpmn:endEvent id="Event_0t3f7jq" name="Request approved">
+    <bpmn:subProcess id="Activity_1sp0arc" name="Archive request">
       <bpmn:incoming>Flow_1r2y5te</bpmn:incoming>
+      <bpmn:outgoing>Flow_0zx8e4m</bpmn:outgoing>
+      <bpmn:startEvent id="Event_1sb7st0">
+        <bpmn:outgoing>Flow_1qa6m3v</bpmn:outgoing>
+      </bpmn:startEvent>
+      <bpmn:task id="Activity_0fl3gq2" name="File approval">
+        <bpmn:incoming>Flow_1qa6m3v</bpmn:incoming>
+        <bpmn:outgoing>Flow_0hb2r5y</bpmn:outgoing>
+        <bpmn:property id="Property_1kz8f0q" name="__targetRef_placeholder" />
+        <bpmn:dataInputAssociation id="DataInputAssociation_0xs5c2p">
+          <bpmn:sourceRef>DataObjectReference_1ap4v9z</bpmn:sourceRef>
+          <bpmn:targetRef>Property_1kz8f0q</bpmn:targetRef>
+        </bpmn:dataInputAssociation>
+        <bpmn:dataOutputAssociation id="DataOutputAssociation_0ar9w1t">
+          <bpmn:targetRef>DataObjectReference_1ar6c0d</bpmn:targetRef>
+        </bpmn:dataOutputAssociation>
+      </bpmn:task>
+      <bpmn:sequenceFlow id="Flow_1qa6m3v" sourceRef="Event_1sb7st0" targetRef="Activity_0fl3gq2" />
+      <bpmn:endEvent id="Event_0sb4en9">
+        <bpmn:incoming>Flow_0hb2r5y</bpmn:incoming>
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_0hb2r5y" sourceRef="Activity_0fl3gq2" targetRef="Event_0sb4en9" />
+      <bpmn:dataObjectReference id="DataObjectReference_1ar6c0d" name="Archive record" dataObjectRef="DataObject_0ar2k7w" />
+      <bpmn:dataObject id="DataObject_0ar2k7w" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_1r2y5te" sourceRef="Activity_0hd8k2w" targetRef="Activity_1sp0arc" />
+    <bpmn:endEvent id="Event_0t3f7jq" name="Request approved">
+      <bpmn:incoming>Flow_0zx8e4m</bpmn:incoming>
     </bpmn:endEvent>
-    <bpmn:sequenceFlow id="Flow_1r2y5te" sourceRef="Activity_0hd8k2w" targetRef="Event_0t3f7jq" />
+    <bpmn:sequenceFlow id="Flow_0zx8e4m" sourceRef="Activity_1sp0arc" targetRef="Event_0t3f7jq" />
     <bpmn:textAnnotation id="TextAnnotation_0ok2c4n">
       <bpmn:text>Four-eyes rule</bpmn:text>
     </bpmn:textAnnotation>
@@ -60,7 +87,7 @@
   <bpmndi:BPMNDiagram id="BPMNDiagram_1">
     <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_1u4m0hc">
       <bpmndi:BPMNShape id="Participant_1k5r2wd_di" bpmnElement="Participant_1k5r2wd" isHorizontal="true">
-        <dc:Bounds x="129" y="40" width="640" height="330" />
+        <dc:Bounds x="129" y="40" width="960" height="330" />
         <bpmndi:BPMNLabel />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="DataInput_0cu5t1m_di" bpmnElement="DataInput_0cu5t1m">
@@ -79,10 +106,30 @@
         <dc:Bounds x="350" y="110" width="100" height="80" />
         <bpmndi:BPMNLabel />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Event_0t3f7jq_di" bpmnElement="Event_0t3f7jq">
-        <dc:Bounds x="582" y="132" width="36" height="36" />
+      <bpmndi:BPMNShape id="Activity_1sp0arc_di" bpmnElement="Activity_1sp0arc" isExpanded="true">
+        <dc:Bounds x="560" y="60" width="400" height="200" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_1sb7st0_di" bpmnElement="Event_1sb7st0">
+        <dc:Bounds x="592" y="132" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_0fl3gq2_di" bpmnElement="Activity_0fl3gq2">
+        <dc:Bounds x="690" y="110" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_0sb4en9_di" bpmnElement="Event_0sb4en9">
+        <dc:Bounds x="862" y="132" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataObjectReference_1ar6c0d_di" bpmnElement="DataObjectReference_1ar6c0d">
+        <dc:Bounds x="802" y="195" width="36" height="50" />
         <bpmndi:BPMNLabel>
-          <dc:Bounds x="556" y="175" width="88" height="14" />
+          <dc:Bounds x="782" y="252" width="76" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_0t3f7jq_di" bpmnElement="Event_0t3f7jq">
+        <dc:Bounds x="1012" y="142" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="986" y="185" width="88" height="14" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="DataObjectReference_0rq7s2c_di" bpmnElement="DataObjectReference_0rq7s2c">
@@ -115,7 +162,27 @@
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_1r2y5te_di" bpmnElement="Flow_1r2y5te">
         <di:waypoint x="450" y="150" />
-        <di:waypoint x="582" y="150" />
+        <di:waypoint x="560" y="150" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0zx8e4m_di" bpmnElement="Flow_0zx8e4m">
+        <di:waypoint x="960" y="160" />
+        <di:waypoint x="1012" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_1qa6m3v_di" bpmnElement="Flow_1qa6m3v">
+        <di:waypoint x="628" y="150" />
+        <di:waypoint x="690" y="150" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0hb2r5y_di" bpmnElement="Flow_0hb2r5y">
+        <di:waypoint x="790" y="150" />
+        <di:waypoint x="862" y="150" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataInputAssociation_0xs5c2p_di" bpmnElement="DataInputAssociation_0xs5c2p">
+        <di:waypoint x="528" y="245" />
+        <di:waypoint x="700" y="190" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataOutputAssociation_0ar9w1t_di" bpmnElement="DataOutputAssociation_0ar9w1t">
+        <di:waypoint x="782" y="190" />
+        <di:waypoint x="805" y="200" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="DataOutputAssociation_0ev3nt1_di" bpmnElement="DataOutputAssociation_0ev3nt1">
         <di:waypoint x="212" y="163" />

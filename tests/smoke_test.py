@@ -758,13 +758,15 @@ async def main() -> None:
             "DataInputAssociation_1ci8w4r": {"Activity_0hd8k2w", "DataInput_0cu5t1m"},  # task link to it
             "Association_0sk1p5d": {"DataInput_0cu5t1m"},                    # annotation on the skipped dataInput
             "Association_1dt2a7m": {"DataObjectReference_1ap4v9z"},          # annotation on data (deferred)
+            # a task in the expanded subprocess reads data of the outer scope
+            "DataInputAssociation_0xs5c2p": {"Activity_0fl3gq2", "DataObjectReference_1ap4v9z"},
         }
 
         def first_id(line):
             found = [(m.start(), m.group()) for m in re.finditer(r"[\w-]+", line) if m.group() in fixture_ids]
             return min(found)[1] if found else None
 
-        def check_skips(name, imp):
+        def check_skips(name, imp, scope):
             got = None if imp.is_error else payload(imp)
             if got is None:
                 check(False, f"data: import {name} goes through: {text_of(imp)[:300]}")
@@ -777,15 +779,17 @@ async def main() -> None:
                 len(by_item.get(item, [])) == 1 and all(other in by_item[item][0] for other in others)
                 for item, others in skipped.items()),
                 f"data: import {name} names each skip once with its ids: {lines}")
-            check(data_view(got["process"])["links"] == {
-                "Activity_0hd8k2w": (["DataObjectReference_0rq7s2c"], ["DataObjectReference_1ap4v9z"])}
-                and [i for i in data_view(got["process"])["data"].values()] == [[
-                    ("dataObject", "DataObjectReference_0rq7s2c", "Request"),
-                    ("dataObject", "DataObjectReference_1ap4v9z", "Approval")]],
-                f"data: import {name} keeps both data objects and the task's own links {data_view(got['process'])}")
+            check(data_view(got["process"]) == {
+                "data": {"Activity_1sp0arc": [("dataObject", "DataObjectReference_1ar6c0d", "Archive record")],
+                         scope: [("dataObject", "DataObjectReference_0rq7s2c", "Request"),
+                                 ("dataObject", "DataObjectReference_1ap4v9z", "Approval")]},
+                "links": {"Activity_0hd8k2w": (["DataObjectReference_0rq7s2c"], ["DataObjectReference_1ap4v9z"]),
+                          "Activity_0fl3gq2": ([], ["DataObjectReference_1ar6c0d"])}},
+                f"data: import {name} keeps the data objects and the tasks' links of their own scope {data_view(got['process'])}")
             return got
 
-        got = check_skips("data_unsupported.bpmn (pool)", await client.call_tool("bpmn_import", {"path": str(unsupported)}))
+        got = check_skips("data_unsupported.bpmn (pool)", await client.call_tool("bpmn_import", {"path": str(unsupported)}),
+                          "Participant_1k5r2wd")
         if got is not None:
             items = got["process"][0]["process"]
             check(sorted(i["id"] for i in items if i["type"] in ("textAnnotation", "association")) == [
@@ -795,7 +799,8 @@ async def main() -> None:
         flat = out_dir / "data_unsupported_no_pool.bpmn"
         flat.write_text(re.sub(r"<bpmn:collaboration .*?</bpmn:collaboration>", "", unsupported.read_text(encoding="utf-8"),
                                flags=re.S), encoding="utf-8")
-        got = check_skips("data_unsupported.bpmn without the pool", await client.call_tool("bpmn_import", {"path": str(flat)}))
+        got = check_skips("data_unsupported.bpmn without the pool", await client.call_tool("bpmn_import", {"path": str(flat)}),
+                          "process")
         if got is not None:
             res = await client.call_tool("bpmn_render", {"process": got["process"], "output_path": "data-unsupported-no-pool"})
             check(not res.is_error and not payload(res)["warnings"],
