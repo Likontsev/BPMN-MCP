@@ -603,6 +603,31 @@ async def main() -> None:
         await expect_data_error("data_outputs on a boundary event",
                                 data_case(guarded([{"type": "endEvent", "id": "fail_end"}], data_outputs=["doc"]), obj("doc")),
                                 "'fail'", "belong on tasks and subprocesses")
+        await expect_data_error("empty data_outputs on a boundary event",
+                                data_case(guarded([{"type": "endEvent", "id": "fail_end"}], data_outputs=[]), obj("doc")),
+                                "'fail'", "belong on tasks and subprocesses")
+        # Annotations on data are deferred (tasks/plan.md): bpmn-auto-layout would drop the association's DI.
+        def note(i): return {"type": "textAnnotation", "id": i, "text": i}
+        def link(i, source, target): return {"type": "association", "id": i, "source_ref": source, "target_ref": target}
+        not_yet = "annotations on data objects and data stores are not supported yet"
+        await expect_data_error("annotation on a data object", data_case(dtask("t"), obj("form"), note("n"), link("n_link", "n", "form")),
+                                "association 'n_link'", "data object 'form'", not_yet)
+        await expect_data_error("data store to an annotation", data_case(dtask("t"), store("crm"), note("n"), link("n_link", "crm", "n")),
+                                "association 'n_link'", "data store 'crm'", not_yet)
+        await expect_data_error("annotation on data in a subprocess",
+                                data_case({"type": "subProcess", "id": "sp", "label": "sp", "process": [
+                                    {"type": "startEvent", "id": "sp_start"}, dtask("sp_work"), {"type": "endEvent", "id": "sp_end"},
+                                    obj("sp_doc"), note("sp_note"), link("sp_link", "sp_note", "sp_doc")]}),
+                                "association 'sp_link'", "data object 'sp_doc'", not_yet)
+        pool = json.loads(json.dumps(DATA_POOL_LANES))
+        pool["process"][0]["process"] += [note("pool_note"), link("pool_link", "registry", "pool_note")]
+        await expect_data_error("annotation on data in a pool", pool, "association 'pool_link'", "data store 'registry'", not_yet)
+        pools = json.loads(json.dumps(DATA_TWO_POOLS))
+        pools["process"] += [note("top_note"), link("top_link", "top_note", "s_doc")]
+        await expect_data_error("annotation beside pools on a pool's data", pools, "association 'top_link'", "data object 's_doc'", not_yet)
+        await expect_data_error("association between two data", data_case(dtask("t"), obj("form"), store("crm"), link("d_link", "form", "crm")),
+                                "Annotation associations must connect")
+
         # A subprocess in a branch is a scope of its own: its top-level data are allowed.
         inner_scope = {"type": "subProcess", "id": "nested", "label": "nested", "process": [
             {"type": "startEvent", "id": "nested_start"}, dtask("nested_work", data_outputs=["nested_doc"]),

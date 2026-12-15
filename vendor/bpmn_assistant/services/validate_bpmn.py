@@ -76,6 +76,10 @@ def validate_bpmn(process: list, is_top_level: bool = True) -> None:
         validate_scope_tree(process)
 
 
+def _data_kind(element_type: str) -> str:
+    return 'data object' if element_type == 'dataObject' else 'data store'
+
+
 def _validate_data_placement(items: list, place: str = '') -> None:
     """Data elements sit at the top level of a scope, data links only on activities.
 
@@ -89,8 +93,7 @@ def _validate_data_placement(items: list, place: str = '') -> None:
         if not isinstance(item, dict):
             continue
         if place and item.get('type') in DATA_TYPES:
-            kind = 'data object' if item['type'] == 'dataObject' else 'data store'
-            raise ValueError(f"{kind} '{item.get('id')}' must be at the top level of a process, pool or subprocess, "
+            raise ValueError(f"{_data_kind(item['type'])} '{item.get('id')}' must be at the top level of a process, pool or subprocess, "
                              f"not inside {place}.")
         for branch in lists(item.get('branches')):
             path = branch.get('path') if isinstance(branch, dict) else branch
@@ -98,7 +101,7 @@ def _validate_data_placement(items: list, place: str = '') -> None:
         for boundary in lists(item.get('boundary_events')):
             if not isinstance(boundary, dict):
                 continue
-            if boundary.get('data_inputs') or boundary.get('data_outputs'):
+            if 'data_inputs' in boundary or 'data_outputs' in boundary:
                 raise ValueError(f"data_inputs and data_outputs belong on tasks and subprocesses, not on '{boundary.get('id')}'.")
             _validate_data_placement(boundary.get('path'), f"the path of boundary event '{boundary.get('id')}'")
         if item.get('type') in ('pool', 'subProcess'):
@@ -242,8 +245,8 @@ def validate_details(process):
     for identifier in event_references(nodes.values()):
         if identifier in seen or identifier in ('definitions_1', 'Process_1', 'Collaboration_1'):
             raise ValueError(f'Duplicate BPMN ID: {identifier}')
-    validate_associations(artifacts, set(nodes))
-    data = {item['id'] for item in process if item['type'] in DATA_TYPES}
+    data = {item['id']: item['type'] for item in process if item['type'] in DATA_TYPES}
+    validate_associations(artifacts, set(nodes), data)
     for node in nodes.values():
         for field in ('data_inputs', 'data_outputs'):
             for reference in node.get(field) or []:
@@ -280,12 +283,20 @@ def event_references(nodes):
     return references
 
 
-def validate_associations(artifacts, node_ids):
+def validate_associations(artifacts, node_ids, data=None):
+    """data maps data ids of the scope to their type: annotations on them are deferred (tasks/plan.md)."""
     annotations = {item['id'] for item in artifacts if item['type'] == 'textAnnotation'}
+    data = data or {}
     for item in artifacts:
         if item['type'] != 'association':
             continue
         endpoints = {item['source_ref'], item['target_ref']}
+        annotation = next(iter(endpoints & annotations), None)
+        linked = next(iter(endpoints & data.keys()), None)
+        if annotation and linked:
+            # bpmn-auto-layout 2.0.0-alpha.2 would leave such an association without DI.
+            raise ValueError(f"association '{item['id']}' links annotation '{annotation}' to {_data_kind(data[linked])} '{linked}': "
+                             "annotations on data objects and data stores are not supported yet.")
         if len(endpoints) != 2 or not endpoints <= (node_ids | annotations) or not endpoints & annotations:
             raise ValueError('Annotation associations must connect existing, distinct nodes/annotations in the same scope.')
 
@@ -387,6 +398,7 @@ def validate_pools(pools: list) -> None:
     # id -> where a derived id comes from, so a clash with a hidden XML id explains itself
     seen = dict.fromkeys(('definitions_1', 'Collaboration_1'))
     endpoints = {}
+    data = {}  # data ids of every pool and subprocess, for annotations beside the pools
     all_nodes = []
     artifacts = [item for item in pools if item.get('type') in ARTIFACT_TYPES]
     pools = [item for item in pools if item.get('type') not in ARTIFACT_TYPES]
@@ -405,6 +417,7 @@ def validate_pools(pools: list) -> None:
             elif item['type'] in DATA_TYPES:
                 reserve(item['id'])
                 reserve(data_definition_id(item), f"derived from {item['type']} '{item['id']}'")
+                data[item['id']] = item['type']
         for node in nodes:
             for identifier in data_ids(node):
                 reserve(identifier, f"derived from the data links of '{node['id']}'")
@@ -462,7 +475,7 @@ def validate_pools(pools: list) -> None:
     for artifact in artifacts:
         validate_element(artifact)
         reserve(artifact['id'])
-    validate_associations(artifacts, set(endpoints))
+    validate_associations(artifacts, set(endpoints), data)
     for pool in pools:
         for flow in pool.get('message_flows', []):
             reserve(flow['id'])
